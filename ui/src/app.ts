@@ -87,9 +87,11 @@ function syncPairFacts(model: AppModel) {
     return pairFactsOf(options);
   });
 
-  // Watched by content: the SDK patches outputs in place.
+  // Watched by content: the SDK patches outputs in place. The stored copy is watched too, so a
+  // stale one someone else writes is put right while the block is open; once it matches, the
+  // write below is skipped and nothing fires again.
   watch(
-    () => JSON.stringify(facts.value ?? null),
+    () => JSON.stringify([facts.value ?? null, model.data.pairFacts ?? null]),
     () => {
       const next = facts.value;
       if (next === undefined) return;
