@@ -90,3 +90,22 @@ Test_refuses_two_gene_columns_of_one_chain := func() {
 	)
 	test.isEqual("two V gene columns describe chain (no chain domain)", res.problem, "")
 }
+
+Test_table_headers_number_genes_after_their_chain := func() {
+	// Single-cell order: genes only for the primary chains, listed before the sequences.
+	res := chains.pairChains(
+		[column("seqB2", "B", "secondary"), column("seqA1", "A", "primary"), column("seqB1", "B", "primary"), column("seqA2", "A", "secondary")],
+		[column("vB1", "B", "primary"), column("vA1", "A", "primary")],
+		[column("jA1", "A", "primary"), column("jB1", "B", "primary")]
+	)
+	headers := []
+	for c in chains.tableColumns(res.chains) {
+		headers = append(headers, c.header + "=" + c.column.name)
+	}
+	test.isEqual([
+		"sequence_0=seqA1", "vGene_0=vA1", "jGene_0=jA1",
+		"sequence_1=seqA2",
+		"sequence_2=seqB1", "vGene_2=vB1", "jGene_2=jB1",
+		"sequence_3=seqB2"
+	], headers, "a gene header carries the number of its own chain's sequence")
+}

@@ -177,14 +177,8 @@ wf.body(func(args) {
 		builder.mem(mem)
 		builder.cpu(cpu)
 		builder.setAxisHeader(axisSpec.name, "clonotypeKey")
-		for i, chain in sideChains {
-			builder.add(chain.sequence, {header: "sequence_" + string(i)})
-			if !is_undefined(chain.vGene) {
-				builder.add(chain.vGene, {header: "vGene_" + string(i)})
-			}
-			if !is_undefined(chain.jGene) {
-				builder.add(chain.jGene, {header: "jGene_" + string(i)})
-			}
+		for c in chains.tableColumns(sideChains) {
+			builder.add(c.column, {header: c.header})
 		}
 		return builder.build()
 	}

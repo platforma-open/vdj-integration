@@ -76,6 +76,26 @@ def test_melt_chains_puts_each_chain_on_its_own_row():
     ]
 
 
+def test_melt_chains_reads_genes_by_the_number_of_their_chain():
+    # The headers the workflow writes for a single-cell side (chains.lib.tengo, tableColumns):
+    # chains 1 and 3 are secondary, without genes.
+    df = pl.DataFrame(
+        {
+            "clonotypeKey": ["c1"],
+            "sequence_0": ["A1"], "vGene_0": ["VA"], "jGene_0": ["JA"],
+            "sequence_1": ["A2"],
+            "sequence_2": ["B1"], "vGene_2": ["VB"], "jGene_2": ["JB"],
+            "sequence_3": ["B2"],
+        }
+    )
+    assert sorted(mc.melt_chains(df, "target").rows()) == [
+        ("c1", "A1", "VA", "JA"),
+        ("c1", "A2", None, None),
+        ("c1", "B1", "VB", "JB"),
+        ("c1", "B2", None, None),
+    ]
+
+
 def test_melt_chains_drops_empty_sequences():
     df = pl.DataFrame({"clonotypeKey": ["c1", "c2"], "sequence_0": ["", "AAA"]})
     assert mc.melt_chains(df, "target")["clonotypeKey"].to_list() == ["c2"]

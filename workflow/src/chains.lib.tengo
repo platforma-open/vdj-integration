@@ -75,7 +75,27 @@ hasGenePair := func(chains) {
 	return false
 }
 
+/**
+ * The columns of a side's table, with their headers: `sequence_i` and the `vGene_i`, `jGene_i`
+ * of the same chain, so the matching step puts each chain next to its own genes by `i`.
+ * Returns `[{ column, header }]`.
+ */
+tableColumns := func(chains) {
+	res := []
+	for i, chain in chains {
+		res = append(res, { column: chain.sequence, header: "sequence_" + string(i) })
+		if !is_undefined(chain.vGene) {
+			res = append(res, { column: chain.vGene, header: "vGene_" + string(i) })
+		}
+		if !is_undefined(chain.jGene) {
+			res = append(res, { column: chain.jGene, header: "jGene_" + string(i) })
+		}
+	}
+	return res
+}
+
 export {
+	tableColumns: tableColumns,
 	chainKey: chainKey,
 	pairChains: pairChains,
 	hasGenePair: hasGenePair
