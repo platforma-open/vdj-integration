@@ -4,7 +4,6 @@ import type {
   InferOutputsType,
   PlDataTableStateV2,
   PlRef,
-  PObjectSpec,
   RenderCtxBase,
 } from "@platforma-sdk/model";
 import {
@@ -14,9 +13,9 @@ import {
   createPlDataTableStateV2,
   createPlDataTableV2,
   DataModelBuilder,
-  isPColumnSpec,
   plRefsEqual,
 } from "@platforma-sdk/model";
+import { isDataset, isDatasetSubset } from "./datasets";
 
 export type BlockData = {
   customBlockLabel: string;
@@ -59,19 +58,6 @@ export type BlockArgs = {
   cpu?: number;
 };
 
-// Key axes of the datasets this block matches: bulk and single-cell clonotypes.
-const DATASET_KEY_AXES: ReadonlySet<string> = new Set([
-  "pl7.app/vdj/clonotypeKey",
-  "pl7.app/vdj/scClonotypeKey",
-]);
-
-const isDataset = (spec: PObjectSpec): boolean =>
-  isPColumnSpec(spec) &&
-  spec.annotations?.["pl7.app/isAnchor"] === "true" &&
-  spec.axesSpec.length === 2 &&
-  spec.axesSpec[0].name === "pl7.app/sampleId" &&
-  DATASET_KEY_AXES.has(spec.axesSpec[1].name);
-
 const datasetOptionConfig = {
   label: {
     forceTraceElements: ["milaboratories.samples-and-data/dataset"],
@@ -97,11 +83,7 @@ function datasetOptionsExcept(
   const options =
     buildDatasetOptions(ctx, {
       primary: isDataset,
-      // Only subsets keyed by the clonotype axis alone: matching is per clonotype.
-      filter: (spec) =>
-        isPColumnSpec(spec) &&
-        spec.axesSpec.length === 1 &&
-        DATASET_KEY_AXES.has(spec.axesSpec[0].name),
+      filter: isDatasetSubset,
       requireEnrichments: false,
     }) ?? [];
   return options
