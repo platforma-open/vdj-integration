@@ -1,0 +1,17 @@
+# Development only: the block ships src/ with src/requirements.txt (see package.json).
+# Tests run by hand from this directory: uv run pytest
+[project]
+name = "vdj-integration-match"
+version = "0.0.0"
+requires-python = ">=3.12"
+
+[dependency-groups]
+dev = [
+    # The version the block ships.
+    "polars-lts-cpu==1.33.1",
+    "pytest>=9.0.2",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
