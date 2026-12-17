@@ -1,5 +1,6 @@
 import { IDENTITY_RANGE } from "@platforma-open/milaboratories.vdj-integration.kind";
 import type { Alphabet } from "./features";
+import type { MatchStats } from "./stats";
 
 /**
  * The identity a close match needs by default on a region. On the region's typical nucleotide
@@ -68,6 +69,22 @@ export function budgetText(
     parts.push(`The last run compared target sequences of ${lengths}: up to ${budget}.`);
   }
   return parts.join(" ");
+}
+
+/**
+ * The target lengths the last run compared, for `budgetText`: only when that run compared the
+ * region and the alphabet set now. Lengths of another region or alphabet say nothing about the
+ * substitutions this identity allows.
+ */
+export function comparedLengths(
+  stats: MatchStats | undefined,
+  feature: string,
+  alphabet: Alphabet,
+): { minLen?: number; maxLen?: number } | undefined {
+  const ranOn = stats?.ranOn;
+  if (ranOn === undefined || ranOn.feature !== feature || ranOn.sequenceType !== alphabet)
+    return undefined;
+  return stats?.target;
 }
 
 // Internals

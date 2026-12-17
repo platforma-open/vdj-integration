@@ -24,6 +24,9 @@ export type MatchStats = {
   /** How many V and J gene names, without the allele, the two datasets share. Absent from runs
    *  made before the step counted them. */
   sharedGenes?: { v: number; j: number };
+  /** The region and alphabet the run compared, from its args. Absent when the block does not
+   *  know the args of the run that wrote the statistics. */
+  ranOn?: { feature?: string; sequenceType: "nucleotide" | "aminoacid" };
 };
 
 /** Read `stats.tsv`: a header and one line per side. Columns are found by name, so columns a

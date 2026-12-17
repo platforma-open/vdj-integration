@@ -27,7 +27,7 @@ export { datasetPairKey } from "./datasets";
 export type { PairFacts, PairIssues } from "./issues";
 export { pairFactsOf, pairIssues } from "./issues";
 export type { MatchStats, SideStats } from "./stats";
-export { budgetText, defaultIdentity } from "./fuzzy";
+export { budgetText, comparedLengths, defaultIdentity } from "./fuzzy";
 export { geneNamesWarning, noMatchHint, sideSummary, skippedNotice } from "./stats";
 
 export type BlockData = {
@@ -253,7 +253,11 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
 
   .output("matchStats", (ctx) => {
     const raw = ctx.outputs?.resolve("stats")?.getDataAsString?.();
-    return raw ? parseMatchStats(raw) : undefined;
+    const stats = raw ? parseMatchStats(raw) : undefined;
+    // The args of the run that wrote the statistics: the settings may have changed since.
+    const ran = ctx.activeArgs;
+    if (stats === undefined || ran === undefined) return stats;
+    return { ...stats, ranOn: { feature: ran.feature, sequenceType: ran.sequenceType } };
   })
 
   .output("isRunning", (ctx) => ctx.outputs?.getIsReadyOrError() === false)

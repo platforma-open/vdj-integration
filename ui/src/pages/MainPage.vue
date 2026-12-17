@@ -4,6 +4,7 @@ import type { MatchingMode } from "@platforma-open/milaboratories.vdj-integratio
 import { IDENTITY_RANGE } from "@platforma-open/milaboratories.vdj-integration.kind";
 import {
   budgetText,
+  comparedLengths,
   datasetPairKey,
   defaultIdentity,
   defaultSubtitle,
@@ -158,7 +159,8 @@ const identityBudget = computed(() => {
   const { feature, sequenceType, identityThreshold } = app.model.data;
   const identity = identityThreshold ?? identityDefault.value;
   if (feature === undefined || identity === undefined) return undefined;
-  return budgetText(identity, feature, sequenceType, app.model.outputs.matchStats?.target);
+  const compared = comparedLengths(app.model.outputs.matchStats, feature, sequenceType);
+  return budgetText(identity, feature, sequenceType, compared);
 });
 
 // After a search for close matches: the sequences it skipped.

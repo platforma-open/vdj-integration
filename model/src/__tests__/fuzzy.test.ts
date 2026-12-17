@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
 import {
   budgetText,
+  comparedLengths,
   defaultIdentity,
   identityIssue,
   substitutionBudget,
   typicalLength,
 } from "../fuzzy";
+import type { MatchStats } from "../stats";
 
 describe("substitutionBudget", () => {
   // As mitool search-all counts it: floor((1 - identity) * length).
@@ -95,5 +97,41 @@ describe("budgetText", () => {
     expect(budgetText(0.99, "VDJRegion", "aminoacid", { minLen: 107, maxLen: 131 })).toBe(
       "Up to 1 substitution on a typical VDJRegion of 129 aa. The last run compared target sequences of 107-131 aa: up to 1 substitution.",
     );
+  });
+});
+
+describe("comparedLengths", () => {
+  const side = { matched: 1, total: 2, pct: "50.0", exact: 1, minLen: 39, maxLen: 45 };
+  const ranOnCdr3Nt: MatchStats = {
+    target: side,
+    reference: side,
+    ranOn: { feature: "CDR3", sequenceType: "nucleotide" },
+  };
+
+  test("gives the last run's lengths for the region and alphabet it compared", () => {
+    expect(comparedLengths(ranOnCdr3Nt, "CDR3", "nucleotide")).toEqual(side);
+  });
+
+  test("gives none once the alphabet has changed", () => {
+    const compared = comparedLengths(ranOnCdr3Nt, "CDR3", "aminoacid");
+    expect(compared).toBeUndefined();
+    expect(budgetText(0.95, "CDR3", "aminoacid", compared)).toBe(
+      "No substitution on a typical CDR3 of 13 aa: only identical sequences match.",
+    );
+  });
+
+  test("gives none once the region has changed", () => {
+    const compared = comparedLengths(ranOnCdr3Nt, "VDJRegion", "nucleotide");
+    expect(compared).toBeUndefined();
+    expect(budgetText(0.99, "VDJRegion", "nucleotide", compared)).toBe(
+      "Up to 3 substitutions on a typical VDJRegion of 387 nt.",
+    );
+  });
+
+  test("gives none when the run's args are not known, or there was no run", () => {
+    expect(
+      comparedLengths({ target: side, reference: side }, "CDR3", "nucleotide"),
+    ).toBeUndefined();
+    expect(comparedLengths(undefined, "CDR3", "nucleotide")).toBeUndefined();
   });
 });
