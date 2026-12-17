@@ -74,6 +74,15 @@ def build_match_key(df: pl.DataFrame, use_gene_matching: bool = True) -> pl.Data
     return df
 
 
+def shared_gene_names(target: pl.DataFrame, reference: pl.DataFrame, column: str) -> int:
+    """How many gene names, without the allele, both sides have in `column`. Zero means that
+    matching by genes cannot pair anything, as when one side names genes after a user's own
+    reference library."""
+    def names(df: pl.DataFrame) -> set[str]:
+        return {strip_allele(g) for g in df[column].drop_nulls().to_list()} - {""}
+    return len(names(target) & names(reference))
+
+
 def aggregate_abundance(path: str) -> pl.DataFrame:
     """Read per-sample abundance TSV and sum across samples per clonotype."""
     df = read_tsv(path)
@@ -220,8 +229,13 @@ def write_match_count(best: pl.DataFrame, own: str, path: str, extended: bool):
 
 def write_stats(path: str, sides: list[dict], extended: bool):
     """Per side: clonotypes matched and in total; in the extended output also those whose best
-    match is exact, and the sequences dropped by trimming."""
-    columns = ["side", "matched", "total"] + (["exact", "dropped"] if extended else [])
+    match is exact, and the sequences dropped by trimming. Then the number of V and J gene names
+    the sides share, the same on both rows."""
+    columns = (
+        ["side", "matched", "total"]
+        + (["exact", "dropped"] if extended else [])
+        + ["sharedVGenes", "sharedJGenes"]
+    )
     pl.DataFrame({column: [side[column] for side in sides] for column in columns}).write_csv(path, separator="\t")
 
 
@@ -279,6 +293,11 @@ def main():
     write_match_count(target_best, "targetKey", args.target_match_count, extended)
     write_match_count(ref_best, "referenceKey", args.ref_match_count, extended)
 
+    shared_genes = {
+        "sharedVGenes": shared_gene_names(target_melted, ref_melted, "vGene"),
+        "sharedJGenes": shared_gene_names(target_melted, ref_melted, "jGene"),
+    }
+
     def side(name, df, best, dropped):
         return {
             "side": name,
@@ -286,6 +305,7 @@ def main():
             "total": df["clonotypeKey"].n_unique(),
             "exact": best.filter(pl.col("editDistance") == 0).height,
             "dropped": dropped,
+            **shared_genes,
         }
 
     write_stats(

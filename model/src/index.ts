@@ -19,10 +19,13 @@ import type { SequenceColumnFacts } from "./features";
 import { sequenceColumnFacts, sharedFeatures } from "./features";
 import type { PairFacts } from "./issues";
 import { argsIssuesOf } from "./issues";
+import { parseMatchStats } from "./stats";
 
 export { datasetPairKey } from "./datasets";
 export type { PairFacts, PairIssues } from "./issues";
 export { pairFactsOf, pairIssues } from "./issues";
+export type { MatchStats } from "./stats";
+export { geneNamesWarning } from "./stats";
 
 export type BlockData = {
   customBlockLabel: string;
@@ -252,26 +255,7 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
 
   .output("matchStats", (ctx) => {
     const raw = ctx.outputs?.resolve("stats")?.getDataAsString?.();
-    if (!raw) return undefined;
-    const lines = raw.trim().split("\n");
-    if (lines.length < 2) return undefined;
-    const header = lines[0].split("\t");
-    const sideIdx = header.indexOf("side");
-    const matchedIdx = header.indexOf("matched");
-    const totalIdx = header.indexOf("total");
-    if (sideIdx < 0 || matchedIdx < 0 || totalIdx < 0) return undefined;
-    const result: Record<string, { matched: number; total: number; pct: string }> = {};
-    for (let i = 1; i < lines.length; i++) {
-      const cols = lines[i].split("\t");
-      const matched = parseInt(cols[matchedIdx], 10);
-      const total = parseInt(cols[totalIdx], 10);
-      result[cols[sideIdx]] = {
-        matched,
-        total,
-        pct: total > 0 ? ((matched / total) * 100).toFixed(1) : "0.0",
-      };
-    }
-    return result;
+    return raw ? parseMatchStats(raw) : undefined;
   })
 
   .output("isRunning", (ctx) => ctx.outputs?.getIsReadyOrError() === false)

@@ -3,6 +3,7 @@ import strings from "@milaboratories/strings";
 import {
   datasetPairKey,
   defaultSubtitle,
+  geneNamesWarning,
   pairFactsOf,
   pairIssues,
 } from "@platforma-open/milaboratories.vdj-integration.model";
@@ -99,6 +100,11 @@ watch(
   { immediate: true },
 );
 
+// After a run: genes must match, but the datasets share no V or no J gene name.
+const genesWarning = computed(() =>
+  geneNamesWarning(app.model.outputs.matchStats, app.model.data.useGeneMatching),
+);
+
 // Why the picked pair cannot be matched with the current settings, from the live options: the
 // same reasons keep Run off (the model's argsIssues, from the copy in data). Nothing while the
 // options are computed.
@@ -163,6 +169,8 @@ const tableSettings = usePlDataTableSettingsV2({
       }}
       ({{ app.model.outputs.matchStats.reference.pct }}%) matched
     </div>
+    <PlAlert v-if="genesWarning" type="warn" style="margin-bottom: 12px">{{
+      genesWarning
     }}</PlAlert>
     <PlAgDataTableV2
       v-model="app.model.data.tableState"

@@ -135,9 +135,9 @@ def test_picks_the_most_abundant_candidate_and_writes_five_files(tmp_path, monke
         "r3\t1\t1.0",
     )
     assert out["stats"] == tsv(
-        "side\tmatched\ttotal",
-        "target\t2\t3",
-        "reference\t3\t3",
+        "side\tmatched\ttotal\tsharedVGenes\tsharedJGenes",
+        "target\t2\t3\t1\t1",
+        "reference\t3\t3\t1\t1",
     )
 
 
@@ -163,7 +163,7 @@ def test_genes_must_match_unless_turned_off(tmp_path, monkeypatch):
         ref_abundance=abundance(("s1", "r1", 1)),
     )
     assert run(tmp_path, monkeypatch, **tables)["stats"] == tsv(
-        "side\tmatched\ttotal", "target\t0\t1", "reference\t0\t1"
+        "side\tmatched\ttotal\tsharedVGenes\tsharedJGenes", "target\t0\t1\t0\t1", "reference\t0\t1\t0\t1"
     )
     assert run(tmp_path, monkeypatch, **tables, extra=["--no-gene-matching"])["toTarget"] == tsv(
         "targetKey\treferenceKey\tlink", "t1\tr1\t1.0"
@@ -183,7 +183,7 @@ def test_no_match_writes_headers_only(tmp_path, monkeypatch):
     assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink")
     assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence")
     assert out["refMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence")
-    assert out["stats"] == tsv("side\tmatched\ttotal", "target\t0\t1", "reference\t0\t1")
+    assert out["stats"] == tsv("side\tmatched\ttotal\tsharedVGenes\tsharedJGenes", "target\t0\t1\t1\t1", "reference\t0\t1\t1\t1")
 
 
 def test_a_candidate_without_abundance_comes_last(tmp_path, monkeypatch):
@@ -297,9 +297,9 @@ def test_trimmed_sides_match_on_what_is_left(tmp_path, monkeypatch):
     assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink", "t1\tr1\t1.0")
     assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence\teditDistance", "t1\t1\t1.0\t0")
     assert out["stats"] == tsv(
-        "side\tmatched\ttotal\texact\tdropped",
-        "target\t1\t2\t1\t1",
-        "reference\t1\t1\t1\t0",
+        "side\tmatched\ttotal\texact\tdropped\tsharedVGenes\tsharedJGenes",
+        "target\t1\t2\t1\t1\t1\t1",
+        "reference\t1\t1\t1\t0\t1\t1",
     )
 
 
@@ -350,9 +350,9 @@ def test_pairs_add_close_matches_to_the_exact_ones(tmp_path, monkeypatch):
         "r2\t2\t0.675\t1",
     )
     assert out["stats"] == tsv(
-        "side\tmatched\ttotal\texact\tdropped",
-        "target\t2\t2\t1\t0",
-        "reference\t2\t2\t1\t0",
+        "side\tmatched\ttotal\texact\tdropped\tsharedVGenes\tsharedJGenes",
+        "target\t2\t2\t1\t0\t1\t1",
+        "reference\t2\t2\t1\t0\t1\t1",
     )
 
 
@@ -369,7 +369,34 @@ def test_pairs_without_any_match_still_write_every_column(tmp_path, monkeypatch)
     assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink")
     assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence\teditDistance")
     assert out["stats"] == tsv(
-        "side\tmatched\ttotal\texact\tdropped",
+        "side\tmatched\ttotal\texact\tdropped\tsharedVGenes\tsharedJGenes",
+        "target\t0\t1\t0\t0\t1\t1",
+        "reference\t0\t1\t0\t0\t1\t1",
+    )
+
+
+# Gene names
+
+
+def test_shared_gene_names_ignore_alleles_and_empty_names():
+    target = pl.DataFrame({"vGene": ["IGHV1-2*02", "IGHV3-23*01", None], "jGene": ["IGHJ4*02", "IGHJ6*01", ""]})
+    reference = pl.DataFrame({"vGene": ["IGHV1-2*04", "IGHV4-34*01"], "jGene": ["IGHJ4*01", None]})
+    assert mc.shared_gene_names(target, reference, "vGene") == 1
+    assert mc.shared_gene_names(target, reference, "jGene") == 1
+
+
+def test_genes_named_after_a_users_reference_share_nothing(tmp_path, monkeypatch):
+    # mixcr-amplicon-alignment names genes after the headers of the user's reference.
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAA")],
+        reference=[chain("r1", "AAAA", v="clone1_Vgene", j="clone1_Jgene")],
+        target_abundance=abundance(("s1", "t1", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+    )
+    assert out["stats"] == tsv(
+        "side\tmatched\ttotal\tsharedVGenes\tsharedJGenes",
         "target\t0\t1\t0\t0",
         "reference\t0\t1\t0\t0",
     )
