@@ -84,8 +84,9 @@ def shared_gene_names(target: pl.DataFrame, reference: pl.DataFrame, column: str
 
 
 def aggregate_abundance(path: str) -> pl.DataFrame:
-    """Read per-sample abundance TSV and sum across samples per clonotype."""
-    df = read_tsv(path)
+    """Read per-sample abundance TSV and sum across samples per clonotype. Abundance is read as a
+    number even from a file with no rows, which would otherwise give it as text."""
+    df = pl.read_csv(path, separator="\t", schema_overrides={"abundance": pl.Float64})
     return df.group_by("clonotypeKey").agg(
         pl.col("abundance").sum().alias("totalAbundance")
     )

@@ -99,3 +99,12 @@ def test_main_writes_both_tables_and_the_skipped_counts(tmp_path: Path, monkeypa
     assert (tmp_path / "query.tsv").read_text() == "clonotypeKey\tsequence\tvGene\tjGene\tlen\nt1\tAAAACCC\tIGHV1-1\tIGHJ1\t7\n"
     assert (tmp_path / "db.tsv").read_text() == "clonotypeKey\tsequence\tvGene\tjGene\tlen\nr1\tAAAACCC\tIGHV1-1\tIGHJ1\t7\n"
     assert (tmp_path / "skipped.tsv").read_text() == "side\tempty\tletters\tgenes\ntarget\t0\t1\t0\nreference\t0\t0\t0\n"
+
+
+def test_an_empty_side_gives_an_empty_table(tmp_path: Path):
+    # A side whose subset keeps no clonotype: the workflow writes its header only.
+    (tmp_path / "empty.tsv").write_text("clonotypeKey\tsequence_0\tvGene_0\tjGene_0\n")
+    rows, skipped = ps.prepare(ps.mc.read_tsv(str(tmp_path / "empty.tsv")), (3, 3), "nucleotide", True)
+    assert rows.height == 0
+    assert rows.columns == ["clonotypeKey", "sequence", "vGene", "jGene", "len"]
+    assert skipped == {"empty": 0, "letters": 0, "genes": 0}

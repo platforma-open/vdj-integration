@@ -26,15 +26,19 @@ def write_tsv(path: Path, rows: list[dict]) -> str:
     return str(path)
 
 
-def run(tmp_path: Path, monkeypatch, target, reference, target_abundance, ref_abundance, extra=()):
-    """Run the script's main() on these tables; return each output as the text the workflow reads."""
-    argv = [
-        "match_clonotypes.py",
-        "--target", write_tsv(tmp_path / "target.tsv", target),
-        "--reference", write_tsv(tmp_path / "reference.tsv", reference),
-        "--target-abundance", write_tsv(tmp_path / "target_abundance.tsv", target_abundance),
-        "--ref-abundance", write_tsv(tmp_path / "ref_abundance.tsv", ref_abundance),
-    ]
+def run(tmp_path: Path, monkeypatch, target, reference, target_abundance, ref_abundance, extra=(), replace=None):
+    """Run the script's main() on these tables; return each output as the text the workflow reads.
+    `replace` gives an input file of its own by flag name, such as `target`."""
+    inputs = {
+        "target": lambda: write_tsv(tmp_path / "target.tsv", target),
+        "reference": lambda: write_tsv(tmp_path / "reference.tsv", reference),
+        "target-abundance": lambda: write_tsv(tmp_path / "target_abundance.tsv", target_abundance),
+        "ref-abundance": lambda: write_tsv(tmp_path / "ref_abundance.tsv", ref_abundance),
+    }
+    replace = replace or {}
+    argv = ["match_clonotypes.py"]
+    for flag, write in inputs.items():
+        argv += [f"--{flag}", replace[flag] if flag in replace else write()]
     for name, flag in OUTPUTS.items():
         argv += [flag, str(tmp_path / f"{name}.tsv")]
     argv += list(extra)
@@ -421,3 +425,54 @@ def test_genes_named_after_a_users_reference_share_nothing(tmp_path, monkeypatch
         "target\t0\t1\t0\t0",
         "reference\t0\t1\t0\t0",
     )
+
+
+# An empty side: a subset that keeps no clonotype, or an empty dataset
+
+
+MITOOL_PAIRS_HEADER = "query_id\tquery_seq\thit_id\thit_seq\tedit_distance\tn_substitutions\tn_deletions\tn_insertions\tpenalty\tidentity\n"
+
+
+def empty_side_tables(tmp_path: Path, empty: str) -> dict:
+    """Tables with one side of a header only, as the workflow writes them for an empty subset."""
+    header = "clonotypeKey\tsequence_0\tvGene_0\tjGene_0\n"
+    (tmp_path / f"{empty}_empty.tsv").write_text(header)
+    (tmp_path / f"{empty}_abundance_empty.tsv").write_text("sampleId\tclonotypeKey\tabundance\n")
+    return {"path": str(tmp_path / f"{empty}_empty.tsv"), "abundance": str(tmp_path / f"{empty}_abundance_empty.tsv")}
+
+
+@pytest.mark.parametrize("empty", ["target", "reference"])
+@pytest.mark.parametrize("mode", ["exact", "fuzzy"])
+def test_an_empty_side_writes_empty_outputs_and_true_statistics(tmp_path, monkeypatch, empty, mode):
+    (tmp_path / "pairs.tsv").write_text(MITOOL_PAIRS_HEADER)
+    extra = ["--pairs", str(tmp_path / "pairs.tsv")] if mode == "fuzzy" else []
+    files = empty_side_tables(tmp_path, empty)
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAA")],
+        reference=[chain("r1", "AAAA")],
+        target_abundance=abundance(("s1", "t1", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+        extra=extra,
+        replace={empty: files["path"], ("target-abundance" if empty == "target" else "ref-abundance"): files["abundance"]},
+    )
+    assert out["toReference"] == tsv("referenceKey\ttargetKey\tlink")
+    assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink")
+    other = "reference" if empty == "target" else "target"
+    totals = {empty: 0, other: 1}
+    if mode == "exact":
+        assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence")
+        assert out["stats"] == tsv(
+            "side\tmatched\ttotal\tsharedVGenes\tsharedJGenes",
+            f"target\t0\t{totals['target']}\t0\t0",
+            f"reference\t0\t{totals['reference']}\t0\t0",
+        )
+    else:
+        assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence\teditDistance")
+        lengths = {empty: "\t", other: "4\t4"}
+        assert out["stats"] == tsv(
+            "side\tmatched\ttotal\texact\tdropped\tminLen\tmaxLen\tsharedVGenes\tsharedJGenes",
+            f"target\t0\t{totals['target']}\t0\t0\t{lengths['target']}\t0\t0",
+            f"reference\t0\t{totals['reference']}\t0\t0\t{lengths['reference']}\t0\t0",
+        )
