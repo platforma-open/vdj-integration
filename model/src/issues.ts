@@ -53,11 +53,11 @@ export function pairIssues(facts: PairFacts, settings: MatchSettings): PairIssue
 
   let region: string | undefined;
   if (shared.length === 0 && facts[other].length === 0)
-    region = "The target and reference datasets have no matching region in common.";
+    region = `The block has no region to match the target and reference datasets on: ${WHY_NOT}.`;
   else if (shared.length === 0)
-    region = `The datasets have no ${ALPHABET_NAME[settings.sequenceType]} region in common: switch the sequence type to ${ALPHABET_NAME[other]}.`;
+    region = `The block has no ${ALPHABET_NAME[settings.sequenceType]} region to match these datasets on: switch the sequence type to ${ALPHABET_NAME[other]}.`;
   else if (settings.feature !== undefined && !shared.includes(settings.feature))
-    region = `${settings.feature} is not among the ${ALPHABET_NAME[settings.sequenceType]} regions both datasets have: pick another matching region.`;
+    region = `The block does not match these datasets on ${settings.feature} ${ALPHABET_NAME[settings.sequenceType]}: either a dataset lacks it, or the datasets draw its borders differently. Pick another matching region.`;
 
   const genes: string[] = [];
   if (settings.useGeneMatching) {
@@ -117,6 +117,9 @@ export function argsIssuesOf({
 // Internals
 
 const SIDES = ["target", "reference"] as const;
+
+/** Why a region both datasets list may still not be offered: see `regionMatch`. */
+const WHY_NOT = "they share none, or draw the borders of the ones they share differently";
 
 const ALPHABET_NAME: Record<Alphabet, string> = {
   nucleotide: "nucleotide",

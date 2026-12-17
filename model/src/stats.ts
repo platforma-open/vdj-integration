@@ -1,16 +1,19 @@
 /** One side's line of the matching step's statistics. */
 export type SideStats = {
+  /** Clonotypes matched and in total. */
   matched: number;
   total: number;
   pct: string;
-  /** Of the matched, those whose best match is identical. Absent from exact runs that cut no
-   *  sequence. */
+  /** Of the matched clonotypes, those whose best match is identical. Absent from exact runs that
+   *  cut no sequence. */
   exact?: number;
-  /** The shortest and the longest sequence compared, after the cut; absent as `exact` is, and
-   *  when the side had nothing to compare. */
+  /** The shortest and the longest sequence compared, after the cut; with a search for close
+   *  matches, of the sequences it searched. Absent as `exact` is, and when the side had nothing to
+   *  compare. */
   minLen?: number;
   maxLen?: number;
-  /** Sequences the search for close matches skipped, by reason; absent without a search. */
+  /** Chain sequences, not clonotypes, the search for close matches skipped, by reason: a
+   *  clonotype with two chains counts twice. Absent without a search. */
   skipped?: { empty: number; letters: number; genes: number };
 };
 
@@ -105,25 +108,33 @@ export function sideSummary(side: SideStats): string {
     : line;
 }
 
-/** The sequences a search for close matches skipped, per side: they could match only where
- *  identical. Undefined when it skipped none, or there was no search. Chains without a sequence,
- *  such as a missing secondary chain, are not worth a word. */
+/** The chain sequences a search for close matches skipped for their letters, per side: they
+ *  match only where identical. Undefined when it skipped none, or there was no search. Chains
+ *  without a sequence, such as a missing secondary chain, are not worth a word; nor are chains
+ *  without a V or a J gene, such as single-cell secondary chains: with genes required they match
+ *  nothing in either mode. */
 export function skippedNotice(stats: MatchStats | undefined): string | undefined {
   const sides = SIDE_NAMES.flatMap((name) => {
-    const skipped = stats?.[name].skipped;
-    if (skipped === undefined) return [];
-    const reasons = [
-      ...(skipped.letters > 0
-        ? [`${skipped.letters} with a letter other than a plain base or amino acid`]
-        : []),
-      ...(skipped.genes > 0 ? [`${skipped.genes} without a V or a J gene`] : []),
-    ];
-    return reasons.length === 0 ? [] : [`in the ${name}, ${reasons.join(" and ")}`];
+    const letters = stats?.[name].skipped?.letters ?? 0;
+    return letters === 0 ? [] : [`${plural(letters, "chain sequence")} in the ${name}`];
   });
   if (sides.length === 0) return undefined;
-  return `Some sequences were not searched for close matches and match only where identical: ${sides.join("; ")}.`;
+  return `Some chain sequences have a letter other than a plain base or amino acid, such as N or a stop codon, and match only where identical: ${sides.join(" and ")}.`;
+}
+
+/** After an identical-sequences run that matched nothing: where to look next. A run that
+ *  searched for close matches carries its skipped counts; one without them did not search. */
+export function noMatchHint(stats: MatchStats | undefined): string | undefined {
+  if (stats === undefined || stats.target.skipped !== undefined) return undefined;
+  if (stats.target.total === 0 || stats.reference.total === 0 || stats.target.matched > 0)
+    return undefined;
+  return 'No clonotype has an identical sequence on the other side. To match sequences that differ in a few letters, such as a read with a base-call error, choose "Allow substitutions" under "Sequences match when" in Settings.';
 }
 
 // Internals
 
 const SIDE_NAMES: readonly ("target" | "reference")[] = ["target", "reference"];
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}

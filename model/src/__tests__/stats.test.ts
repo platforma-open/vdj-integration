@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { geneNamesWarning, parseMatchStats, sideSummary, skippedNotice } from "../stats";
+import {
+  geneNamesWarning,
+  noMatchHint,
+  parseMatchStats,
+  sideSummary,
+  skippedNotice,
+} from "../stats";
 
 const tsv = (...lines: string[]) => lines.join("\n") + "\n";
 
@@ -98,21 +104,45 @@ describe("skippedNotice", () => {
     ...(skipped !== undefined && { skipped }),
   });
 
-  test("names each side and reason with skipped sequences", () => {
+  test("names each side with chain sequences skipped for their letters", () => {
     expect(
       skippedNotice({
         target: side({ empty: 3, letters: 2, genes: 1 }),
-        reference: side({ empty: 0, letters: 0, genes: 4 }),
+        reference: side({ empty: 0, letters: 1, genes: 4 }),
       }),
     ).toBe(
-      "Some sequences were not searched for close matches and match only where identical: in the target, 2 with a letter other than a plain base or amino acid and 1 without a V or a J gene; in the reference, 4 without a V or a J gene.",
+      "Some chain sequences have a letter other than a plain base or amino acid, such as N or a stop codon, and match only where identical: 2 chain sequences in the target and 1 chain sequence in the reference.",
     );
   });
 
-  test("says nothing about empty chains alone, nor without a search", () => {
+  test("says nothing about empty chains or chains without genes, nor without a search", () => {
+    // Single-cell secondary chains have no genes: they match nothing with genes required, in
+    // either mode, so a search skipping them is no news.
     expect(
-      skippedNotice({ target: side({ empty: 3, letters: 0, genes: 0 }), reference: side() }),
+      skippedNotice({ target: side({ empty: 3, letters: 0, genes: 5 }), reference: side() }),
     ).toBeUndefined();
     expect(skippedNotice({ target: side(), reference: side() })).toBeUndefined();
+  });
+});
+
+describe("noMatchHint", () => {
+  const side = (matched: number, total: number, searched = false) => ({
+    matched,
+    total,
+    pct: "0.0",
+    ...(searched && { skipped: { empty: 0, letters: 0, genes: 0 } }),
+  });
+
+  test("points to close matches after an identical-sequences run that matched nothing", () => {
+    expect(noMatchHint({ target: side(0, 6), reference: side(0, 5) })).toContain(
+      '"Allow substitutions"',
+    );
+  });
+
+  test("stays quiet after a match, after a search, on an empty side and before a run", () => {
+    expect(noMatchHint({ target: side(1, 6), reference: side(1, 5) })).toBeUndefined();
+    expect(noMatchHint({ target: side(0, 6, true), reference: side(0, 5, true) })).toBeUndefined();
+    expect(noMatchHint({ target: side(0, 0), reference: side(0, 5) })).toBeUndefined();
+    expect(noMatchHint(undefined)).toBeUndefined();
   });
 });

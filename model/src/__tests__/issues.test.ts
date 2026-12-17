@@ -37,13 +37,13 @@ describe("pairIssues", () => {
 
   test("says when the pair shares no region at all", () => {
     expect(pairIssues(facts({ nucleotide: [], aminoacid: [] }), settings()).region).toBe(
-      "The target and reference datasets have no matching region in common.",
+      "The block has no region to match the target and reference datasets on: they share none, or draw the borders of the ones they share differently.",
     );
   });
 
   test("points to the other alphabet when only it has shared regions", () => {
     expect(pairIssues(facts({ nucleotide: [] }), settings({ feature: undefined })).region).toBe(
-      "The datasets have no nucleotide region in common: switch the sequence type to amino acid.",
+      "The block has no nucleotide region to match these datasets on: switch the sequence type to amino acid.",
     );
   });
 
@@ -51,7 +51,7 @@ describe("pairIssues", () => {
     expect(
       pairIssues(facts(), settings({ sequenceType: "aminoacid", feature: "FR1" })).region,
     ).toBe(
-      "FR1 is not among the amino acid regions both datasets have: pick another matching region.",
+      "The block does not match these datasets on FR1 amino acid: either a dataset lacks it, or the datasets draw its borders differently. Pick another matching region.",
     );
   });
 
@@ -131,7 +131,7 @@ describe("argsIssuesOf", () => {
         data: { pairFacts: facts({ nucleotide: [], aminoacid: [] }) },
       }),
     ).toEqual([
-      "The target and reference datasets have no matching region in common. If the datasets were re-run since, open the block to check again.",
+      "The block has no region to match the target and reference datasets on: they share none, or draw the borders of the ones they share differently. If the datasets were re-run since, open the block to check again.",
     ]);
   });
 

@@ -8,6 +8,7 @@ import {
   defaultIdentity,
   defaultSubtitle,
   geneNamesWarning,
+  noMatchHint,
   pairFactsOf,
   pairIssues,
   sideSummary,
@@ -162,6 +163,8 @@ const identityBudget = computed(() => {
 
 // After a search for close matches: the sequences it skipped.
 const skipped = computed(() => skippedNotice(app.model.outputs.matchStats));
+// After an identical-sequences run that matched nothing: where to look next.
+const noMatch = computed(() => noMatchHint(app.model.outputs.matchStats));
 
 const sequenceTypeOptions = [
   { label: "Amino acid", value: "aminoacid" },
@@ -197,6 +200,7 @@ const tableSettings = usePlDataTableSettingsV2({
     <PlAlert v-if="genesWarning" type="warn" style="margin-bottom: 12px">{{
       genesWarning
     }}</PlAlert>
+    <PlAlert v-if="noMatch" type="info" style="margin-bottom: 12px">{{ noMatch }}</PlAlert>
     <PlAlert v-if="skipped" type="info" style="margin-bottom: 12px">{{ skipped }}</PlAlert>
     <PlAgDataTableV2
       v-model="app.model.data.tableState"
@@ -255,9 +259,11 @@ const tableSettings = usePlDataTableSettingsV2({
           VDJRegion is most precise; CDR3 yields more matches at lower specificity. Only regions
           both datasets have appear here. Against a clone set numbered by a scheme, such as Clone
           Annotation's, only regions whose borders the block can even out appear: CDR3 drops MiXCR's
-          extra codon at each end, and the whole domain is offered against MiXCR Clonotyping only. A
-          region filled in from the germline is marked "(imputed)" and is never picked
-          automatically.
+          extra codon at each end, and the whole domain is offered against MiXCR Clonotyping only.
+          These cuts hold for MiXCR's built-in gene library; with a library of the user's own, the
+          borders may sit elsewhere and the region match nothing, which the block cannot see. Two
+          clone sets numbered by different schemes are matched on the whole domain only. A region
+          filled in from the germline is marked "(imputed)" and is never picked automatically.
         </template>
       </PlDropdown>
       <PlAlert v-if="issues?.region" type="warn">{{ issues.region }}</PlAlert>
@@ -301,8 +307,9 @@ const tableSettings = usePlDataTableSettingsV2({
           <template #tooltip>
             The share of the region's letters that must agree, between {{ IDENTITY_RANGE.min }} and
             {{ IDENTITY_RANGE.max }}; 1 lets only identical sequences match. The default lets one
-            substitution through on a typical length of the region (three on the whole domain).
-            Clear the field to use it.
+            substitution through on a typical nucleotide length of the region (three on the whole
+            domain). Amino-acid sequences are a third as long, so it may let none through: the line
+            below says what it allows. Clear the field to use it.
           </template>
         </PlNumberField>
         <div v-if="identityBudget" style="font-size: 13px; opacity: 0.7">

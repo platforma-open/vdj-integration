@@ -28,7 +28,7 @@ export type { PairFacts, PairIssues } from "./issues";
 export { pairFactsOf, pairIssues } from "./issues";
 export type { MatchStats, SideStats } from "./stats";
 export { budgetText, defaultIdentity } from "./fuzzy";
-export { geneNamesWarning, sideSummary, skippedNotice } from "./stats";
+export { geneNamesWarning, noMatchHint, sideSummary, skippedNotice } from "./stats";
 
 export type BlockData = {
   customBlockLabel: string;

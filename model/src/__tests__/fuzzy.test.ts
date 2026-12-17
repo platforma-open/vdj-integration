@@ -90,4 +90,10 @@ describe("budgetText", () => {
       "The last run compared target sequences of 40 nt: up to 2 substitutions.",
     );
   });
+
+  test("puts one substitution in the singular in both parts", () => {
+    expect(budgetText(0.99, "VDJRegion", "aminoacid", { minLen: 107, maxLen: 131 })).toBe(
+      "Up to 1 substitution on a typical VDJRegion of 129 aa. The last run compared target sequences of 107-131 aa: up to 1 substitution.",
+    );
+  });
 });

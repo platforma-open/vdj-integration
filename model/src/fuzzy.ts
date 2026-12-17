@@ -2,9 +2,11 @@ import { IDENTITY_RANGE } from "@platforma-open/milaboratories.vdj-integration.k
 import type { Alphabet } from "./features";
 
 /**
- * The identity a close match needs by default on a region. On the region's typical length it
- * lets one substitution through (three on the whole domain), as 0.95 does on a 13-codon CDR3:
- * enough for a base-call error, not enough to tie two clones of one family.
+ * The identity a close match needs by default on a region. On the region's typical nucleotide
+ * length it lets one substitution through (three on the whole domain), as 0.95 does on a 13-codon
+ * CDR3: enough for a base-call error, not enough to tie two clones of one family. An amino-acid
+ * sequence is a third as long, so the same identity may let none through (0 on a 13-residue CDR3,
+ * 1 on a 129-residue domain).
  */
 export function defaultIdentity(feature: string): number {
   return REGIONS[feature]?.identity ?? FALLBACK_IDENTITY;
@@ -62,10 +64,8 @@ export function budgetText(
       compared.minLen === compared.maxLen
         ? `${compared.minLen} ${unit}`
         : `${compared.minLen}-${compared.maxLen} ${unit}`;
-    const budget = low === high ? `${low}` : `${low}-${high}`;
-    parts.push(
-      `The last run compared target sequences of ${lengths}: up to ${budget} substitutions.`,
-    );
+    const budget = low === high ? plural(low, "substitution") : `${low}-${high} substitutions`;
+    parts.push(`The last run compared target sequences of ${lengths}: up to ${budget}.`);
   }
   return parts.join(" ");
 }
@@ -81,7 +81,8 @@ const FALLBACK_IDENTITY = 0.95;
 
 /**
  * Typical nucleotide lengths of human heavy-chain regions under IMGT numbering, and the default
- * identity, which lets one substitution through on that length (three on the whole domain).
+ * identity, which lets one substitution through on that length (three on the whole domain); on
+ * amino acids see `defaultIdentity`.
  * MiXCR's names of the same regions share their row.
  */
 const CDR3 = { length: 39, identity: 0.95 }; // 13 codons: 1 substitution
