@@ -115,8 +115,10 @@ def test_cdr3_pairs_every_chain(tmp_path, monkeypatch, chain, alphabet):
     assert v_genes_agree(matched, chain)
 
 
-def test_cdr3_without_the_cut_pairs_nothing(tmp_path, monkeypatch):
-    assert match(tmp_path, monkeypatch, "heavy", "CDR3", "nucleotide", trims=False) == {}
+@pytest.mark.parametrize("chain", ["heavy", "light"])
+@pytest.mark.parametrize("alphabet", ["nucleotide", "aminoacid"])
+def test_cdr3_without_the_cut_pairs_nothing(tmp_path, monkeypatch, chain, alphabet):
+    assert match(tmp_path, monkeypatch, chain, "CDR3", alphabet, trims=False) == {}
 
 
 @pytest.mark.parametrize("alphabet", ["nucleotide", "aminoacid"])
@@ -130,8 +132,10 @@ def test_whole_domain_pairs_every_full_chain_and_not_the_cut_one(tmp_path, monke
     assert v_genes_agree(light, "light")
 
 
-def test_whole_domain_without_the_cut_pairs_nothing(tmp_path, monkeypatch):
-    assert match(tmp_path, monkeypatch, "heavy", "VDJRegion", "nucleotide", trims=False) == {}
+# On amino acids the whole domain needs no cut: MiXCR's in-frame domain is compared instead.
+@pytest.mark.parametrize("chain", ["heavy", "light"])
+def test_whole_domain_without_the_cut_pairs_nothing(tmp_path, monkeypatch, chain):
+    assert match(tmp_path, monkeypatch, chain, "VDJRegion", "nucleotide", trims=False) == {}
 
 
 def match_mixcr_as_target(tmp_path: Path, monkeypatch, chain: str, feature: str, alphabet: str) -> dict:
