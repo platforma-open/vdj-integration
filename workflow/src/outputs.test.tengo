@@ -1,0 +1,23 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+outputs := import(":outputs")
+
+// The frames the block exports, by the keys their imports give the columns.
+EXPORTED := [
+	{ link: "toTarget" },
+	{ matchCount: "target matchCount", confidence: "target confidence" },
+	{ matchCount: "reference matchCount", confidence: "reference confidence" }
+]
+
+Test_exported_names_are_the_same_in_every_run := func() {
+	expected := [
+		{ name: "link0", column: "toTarget" },
+		{ name: "confidence1", column: "target confidence" },
+		{ name: "matchCount2", column: "target matchCount" },
+		{ name: "confidence3", column: "reference confidence" },
+		{ name: "matchCount4", column: "reference matchCount" }
+	]
+	// Tengo walks a map in random order: a name that followed it would change within a few runs.
+	for i := 0; i < 20; i++ {
+		test.isEqual(expected, outputs.numberedColumns(EXPORTED), "run " + string(i))
+	}
+}

@@ -1,4 +1,5 @@
 ll := import("@platforma-sdk/workflow-tengo:ll")
+maps := import("@platforma-sdk/workflow-tengo:maps")
 json := import("json")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
@@ -8,6 +9,24 @@ DISTANCE_DESCRIPTION := "Letters that differ between the clonotype's region and 
 /** The name of the column of differences, without the side: "Differences in CDR3 nt". */
 distanceLabel := func(distance) {
 	return "Differences in " + distance.feature + " " + (distance.sequenceType == "nucleotide" ? "nt" : "aa")
+}
+
+/**
+ * The columns of the frames, each under a name that carries its position: `<key><i>`, the frames
+ * in the order given and each walked by sorted key. Downstream blocks and project templates save
+ * these names, and Tengo walks a map in random order, so the same column must get the same name in
+ * every run.
+ *
+ * @return array of maps with keys name and column
+ */
+numberedColumns := func(frames) {
+	res := []
+	for frame in frames {
+		for k in maps.getKeys(frame) {
+			res = append(res, { name: k + string(len(res)), column: frame[k] })
+		}
+	}
+	return res
 }
 
 /**
@@ -422,21 +441,15 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 
 	// Rebuild as proper pFrame for export
 	resultsPf := pframes.pFrameBuilder()
-	i := 0
-	for k, v in importedResults {
-		resultsPf.add(k + string(i), v.spec, v.data)
-		i = i + 1
+	for c in numberedColumns([importedResults]) {
+		resultsPf.add(c.name, c.column.spec, c.column.data)
 	}
 	resultsPf = resultsPf.build()
 
 	// Build export pFrame with linker (target→reference only) and match counts
 	epf := pframes.pFrameBuilder()
-	i = 0
-	for pf in [toTargetPf, targetMatchCountPf, refMatchCountPf] {
-		for k, v in pf {
-			epf.add(k + string(i), v.spec, v.data)
-			i = i + 1
-		}
+	for c in numberedColumns([toTargetPf, targetMatchCountPf, refMatchCountPf]) {
+		epf.add(c.name, c.column.spec, c.column.data)
 	}
 	// Added after the loop under names of their own, so the names above do not shift.
 	if !is_undefined(matchResults.distance) {
@@ -455,6 +468,7 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 }
 
 export ll.toStrict({
+	numberedColumns: numberedColumns,
 	importMatchResults: importMatchResults,
 	buildOutputPFrames: buildOutputPFrames
 })
