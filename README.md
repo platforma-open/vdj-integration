@@ -53,13 +53,15 @@ The target is the dataset you want to enrich — usually the deep bulk repertoir
 
 The widest sequence region both datasets share, so the full VDJ region when both have it and CDR3 when that is all there is. You choose nucleotide or amino acid, and can optionally require V and J gene agreement as well.
 
+Against a clone set numbered by a scheme, such as Clone Annotation's, the block offers only the regions whose borders it can even out with MiXCR's, and cuts MiXCR's sequences to match (for CDR3, one codon at each end). These rules hold for MiXCR's built-in gene library. With a library of the user's own — MiXCR Amplicon Alignment building one from the user's sequences, for instance — the borders may sit elsewhere, and a region can match nothing without the block being able to tell.
+
 ### What happens when a clonotype matches more than one candidate?
 
 The candidate with the fewest differences is selected, and among equally close ones the most abundant. The confidence score is the selected candidate's abundance over that of all equally close candidates, times the identity of the match, so it drops below 1.0 when the match was ambiguous or not identical. Filtering on confidence lets you keep only unambiguous matches when that matters.
 
 ### What should I do with the confidence score?
 
-Treat 1.0 as a unique, identical match. Lower values mean several reference clonotypes were plausible, or the match is close rather than identical. For anything where the wrong pairing would be expensive — expression, for instance — filter to unique matches. To keep only identical sequences, filter on **Differences = 0**.
+Treat 1.0 as a unique, identical match. Lower values mean several reference clonotypes were plausible, or the match is close rather than identical. For anything where the wrong pairing would be expensive — expression, for instance — filter to unique matches. After a run that allows substitutions, filter on **Differences = 0** to keep only identical sequences; a run of identical sequences has no other matches.
 
 ### Can it match sequences that are not identical?
 
