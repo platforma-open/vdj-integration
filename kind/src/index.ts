@@ -11,8 +11,9 @@ export type MatchingMode = "exact" | "fuzzy";
 
 /**
  * The identity a close match may go down to: the share of letters that agree, as `mitool
- * search-all` reads it. 1 lets only identical sequences match. Below 0.8 a 39-nucleotide CDR3
- * would take 7 substitutions, which no longer says the two are the same clone read with errors.
+ * search-all` reads it. 1 lets only identical sequences match. At 0.8 a 39-nucleotide CDR3 already
+ * takes 7 substitutions, and below it 8 or more, which no longer says the two are the same clone
+ * read with errors.
  */
 export const IDENTITY_RANGE = { min: 0.8, max: 1 };
 
