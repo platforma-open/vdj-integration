@@ -88,7 +88,7 @@ def match(tmp_path: Path, monkeypatch, inputs: list[str], extra: list[str]) -> d
     return {name: pl.read_csv(out / f"{name}.tsv", separator="\t") for name in OUTPUTS}
 
 
-def prepare(tmp_path: Path, monkeypatch, inputs: list[str], options: list[str]) -> None:
+def prepare(tmp_path: Path, monkeypatch, inputs: list[str], options: list[str], alphabet: str = "nucleotide") -> None:
     monkeypatch.setattr(
         sys,
         "argv",
@@ -96,7 +96,7 @@ def prepare(tmp_path: Path, monkeypatch, inputs: list[str], options: list[str]) 
             "prepare_search.py",
             "--target", inputs[1],
             "--reference", inputs[3],
-            "--alphabet", "nucleotide",
+            "--alphabet", alphabet,
             *options,
             "--query", str(tmp_path / "query.tsv"),
             "--db", str(tmp_path / "db.tsv"),
@@ -189,3 +189,27 @@ def test_letter_case_does_not_keep_identical_sequences_apart():
     reference = pl.DataFrame([chains("r1", ("ACGTacgt", V, J))])
     keyed = [mc.build_match_key(mc.melt_chains(df, ""), True) for df in (target, reference)]
     assert mc.exact_pairs(*keyed)[["targetKey", "referenceKey"]].rows() == [("t1", "r1")]
+
+
+def test_a_stop_codon_the_search_skips_still_matches_where_identical(tmp_path, monkeypatch):
+    # The search takes the 20 amino acids only; the join pairs the rest where identical.
+    def table(name, rows):
+        pl.DataFrame(rows).write_csv(tmp_path / name, separator="\t")
+        return str(tmp_path / name)
+
+    inputs = [
+        "--target", table("target.tsv", [chains("t1", ("CAR*WF", V, J)), chains("t2", ("CARGWF", V, J))]),
+        "--reference", table("reference.tsv", [chains("r1", ("CAR*WF", V, J)), chains("r2", ("CARAWF", V, J))]),
+        "--target-abundance", table("ta.tsv", [{"sampleId": "s", "clonotypeKey": k, "abundance": 1} for k in ("t1", "t2")]),
+        "--ref-abundance", table("ra.tsv", [{"sampleId": "s", "clonotypeKey": k, "abundance": 1} for k in ("r1", "r2")]),
+    ]
+    prepare(tmp_path, monkeypatch, inputs, [], "aminoacid")
+    assert pl.read_csv(tmp_path / "query.tsv", separator="\t")["clonotypeKey"].to_list() == ["t2"]
+    # t2 and r2 differ in one letter: the close pair the search would find.
+    pl.DataFrame(
+        [("t2", "CARGWF", "r2", "CARAWF", 1, 0.8333)],
+        schema=["query_id", "query_seq", "hit_id", "hit_seq", "edit_distance", "identity"],
+        orient="row",
+    ).write_csv(tmp_path / "pairs.tsv", separator="\t")
+    out = match(tmp_path, monkeypatch, inputs, ["--pairs", str(tmp_path / "pairs.tsv"), "--searched", str(tmp_path / "searched.tsv")])
+    assert out["targetMatchCount"].select("clonotypeKey", "editDistance").rows() == [("t1", 0), ("t2", 1)]
