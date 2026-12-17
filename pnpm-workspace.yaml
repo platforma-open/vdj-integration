@@ -33,7 +33,6 @@ catalog:
   typescript: ~5.9.3
   cross-env: ~10.1.0
 allowBuilds:
-  better-sqlite3: false
   "@milaboratories/tengo-tester": false
   esbuild: false
   protobufjs: false
