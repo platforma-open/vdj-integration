@@ -332,8 +332,10 @@ def test_trimmed_sides_match_on_what_is_left(tmp_path, monkeypatch):
 
 
 def write_pairs(path: Path, rows: list[tuple]) -> str:
+    """A pairs file as mitool writes it, from (query, hit, differences, length): sequences of that
+    length, and the identity rounded to four digits."""
     pl.DataFrame(
-        [(q, "QSEQ", h, "HSEQ", d, i) for q, h, d, i in rows],
+        [(q, "A" * n, h, "A" * n, d, round(1 - d / n, 4)) for q, h, d, n in rows],
         schema=["query_id", "query_seq", "hit_id", "hit_seq", "edit_distance", "identity"],
         orient="row",
     ).write_csv(path, separator="\t")
@@ -344,9 +346,9 @@ def test_pairs_add_close_matches_to_the_exact_ones(tmp_path, monkeypatch):
     pairs = write_pairs(
         tmp_path / "pairs.tsv",
         [
-            ("t1", "r2", 1, 0.9),  # t1 also matches r1 exactly: the exact one wins
-            ("t2", "r2", 1, 0.9),
-            ("t2", "r9", 0, 1.0),  # r9 is not in the reference: left out
+            ("t1", "r2", 1, 10),  # t1 also matches r1 exactly: the exact one wins
+            ("t2", "r2", 1, 10),
+            ("t2", "r9", 0, 10),  # r9 is not in the reference: left out
         ],
     )
     out = run(
@@ -518,3 +520,60 @@ def test_exact_lengths_leave_out_what_the_join_cannot_pair(tmp_path, monkeypatch
         extra=["--target-trim", "1,1"],
     )
     assert out["stats"].splitlines()[1].split("\t")[5:7] == ["4", "4"]
+
+
+def test_confidence_takes_the_identity_from_the_differences_not_the_rounded_one(tmp_path, monkeypatch):
+    # One difference in 6 letters: mitool writes 0.8333.
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAAAA")],
+        reference=[chain("r1", "AAAAAC")],
+        target_abundance=abundance(("s1", "t1", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+        extra=["--pairs", write_pairs(tmp_path / "pairs.tsv", [("t1", "r1", 1, 6)])],
+    )
+    assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink", f"t1\tr1\t{5 / 6}")
+
+
+def test_a_pair_repeated_in_the_file_is_one_candidate(tmp_path, monkeypatch):
+    # Two chains of t1 can find the same reference clonotype: mitool writes a row for each.
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAA")],
+        reference=[chain("r1", "AAAC"), chain("r2", "AACC")],
+        target_abundance=abundance(("s1", "t1", 1)),
+        ref_abundance=abundance(("s1", "r1", 1), ("s1", "r2", 1)),
+        extra=["--pairs", write_pairs(tmp_path / "pairs.tsv", [("t1", "r1", 2, 4), ("t1", "r1", 1, 4), ("t1", "r2", 2, 4)])],
+    )
+    assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence\teditDistance", "t1\t2\t0.75\t1")
+
+
+def test_a_tie_without_abundance_goes_to_the_smaller_key(tmp_path, monkeypatch):
+    # Neither candidate has an abundance row: the smaller key wins, and confidence is unknown.
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAA")],
+        reference=[chain("r2", "AAAA"), chain("r1", "AAAA")],
+        target_abundance=abundance(("s1", "t1", 1)),
+        ref_abundance=abundance(("s1", "r9", 1)),
+    )
+    assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink", "t1\tr1\t")
+
+
+def test_dropped_counts_chain_sequences_not_clonotypes(tmp_path, monkeypatch):
+    # Both chains of t1 are too short for the cut: one clonotype, two sequences dropped.
+    two_short = {**chain("t1", "AA"), "sequence_1": "CC", "vGene_1": "IGKV1*01", "jGene_1": "IGKJ1*01"}
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[two_short, chain("t2", "TAAAAT")],
+        reference=[chain("r1", "AAAA")],
+        target_abundance=abundance(("s1", "t1", 1), ("s1", "t2", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+        extra=["--target-trim", "1,1"],
+    )
+    target = dict(zip(out["stats"].splitlines()[0].split("\t"), out["stats"].splitlines()[1].split("\t")))
+    assert (target["matched"], target["total"], target["dropped"]) == ("1", "2", "2")

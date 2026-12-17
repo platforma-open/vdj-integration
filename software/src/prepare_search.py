@@ -30,10 +30,6 @@ LETTERS = {
     "aminoacid": "ACDEFGHIKLMNPQRSTVWY",
 }
 
-# The allele suffix of a gene name, as the matching step strips it (strip_allele).
-ALLELE = r"\*\d+$"
-
-
 def empty_sequences(df: pl.DataFrame) -> int:
     """Chains without a sequence: an empty or missing cell of a `sequence_i` column."""
     columns = [c for c in df.columns if c.startswith("sequence_")]
@@ -56,7 +52,7 @@ def prepare(
 
     columns = ["clonotypeKey", "sequence"]
     if use_genes:
-        rows = rows.with_columns(pl.col(g).cast(pl.Utf8).str.replace(ALLELE, "") for g in ("vGene", "jGene"))
+        rows = rows.with_columns(pl.col(g).cast(pl.Utf8).str.replace(mc.ALLELE, "") for g in ("vGene", "jGene"))
         with_genes = rows.filter(
             pl.col("vGene").is_not_null() & (pl.col("vGene") != "") & pl.col("jGene").is_not_null() & (pl.col("jGene") != "")
         )

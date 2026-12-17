@@ -3,11 +3,15 @@ import re
 import polars as pl
 
 
+# The allele suffix of a gene name (*NN).
+ALLELE = r"\*\d+$"
+
+
 def strip_allele(gene: str | None) -> str:
     """Remove allele suffix (*NN) from gene name."""
     if gene is None:
         return ""
-    return re.sub(r"\*\d+$", "", gene)
+    return re.sub(ALLELE, "", gene)
 
 
 def read_tsv(path: str) -> pl.DataFrame:
@@ -137,29 +141,31 @@ def exact_pairs(target_keyed: pl.DataFrame, ref_keyed: pl.DataFrame) -> pl.DataF
 # from the target and the hit from the reference. Its column names, and what they become here.
 PAIRS_COLUMNS = {
     "query_id": "targetKey",
+    "query_seq": "querySequence",
     "hit_id": "referenceKey",
+    "hit_seq": "hitSequence",
     "edit_distance": "editDistance",
-    "identity": "identity",
 }
 
 
 def read_pairs(path: str, target_keys: pl.Series, reference_keys: pl.Series) -> pl.DataFrame:
-    """Pairs from the file, keyed as the datasets are, for clonotypes both datasets have."""
-    by_name = {v: k for k, v in PAIRS_COLUMNS.items()}
+    """Pairs from the file, keyed as the datasets are, for clonotypes both datasets have.
+
+    The identity of a pair is 1 − differences / the longer sequence's length, as mitool counts it.
+    It is computed here: the file rounds it to four digits.
+    """
     pairs = pl.read_csv(
         path,
         separator="\t",
         columns=list(PAIRS_COLUMNS),
-        schema_overrides={
-            by_name["targetKey"]: pl.Utf8,
-            by_name["referenceKey"]: pl.Utf8,
-            by_name["editDistance"]: pl.Int64,
-            by_name["identity"]: pl.Float64,
-        },
+        schema_overrides={column: pl.Utf8 for column in PAIRS_COLUMNS} | {"edit_distance": pl.Int64},
     ).rename(PAIRS_COLUMNS)
-    return pairs.with_columns(
+    longer = pl.max_horizontal(pl.col("querySequence").str.len_chars(), pl.col("hitSequence").str.len_chars())
+    return pairs.select(
         pl.col("targetKey").cast(target_keys.dtype),
         pl.col("referenceKey").cast(reference_keys.dtype),
+        pl.col("editDistance"),
+        (1 - pl.col("editDistance") / longer).alias("identity"),
     ).filter(
         pl.col("targetKey").is_in(target_keys.implode()) & pl.col("referenceKey").is_in(reference_keys.implode())
     )
