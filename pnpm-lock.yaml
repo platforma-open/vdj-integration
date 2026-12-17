@@ -324,9 +324,6 @@ importers:
       '@platforma-sdk/model':
         specifier: 'catalog:'
         version: 1.98.9
-      '@types/node':
-        specifier: '*'
-        version: 25.3.2
       typescript:
         specifier: '*'
         version: 5.9.3
@@ -340,6 +337,9 @@ importers:
       '@platforma-sdk/block-tools':
         specifier: 'catalog:'
         version: 2.24.8(@types/node@25.3.2)(supports-color@8.1.1)
+      '@types/node':
+        specifier: '*'
+        version: 25.3.2
       vitest:
         specifier: 'catalog:'
         version: 4.0.18(@types/node@25.3.2)(lightningcss@1.33.0)(yaml@2.9.1)
