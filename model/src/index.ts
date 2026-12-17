@@ -9,15 +9,20 @@ import type {
 import {
   BlockModelV3,
   buildDatasetOptions,
-  createGlobalPObjectId,
   createPlDataTableStateV2,
   createPlDataTableV2,
   DataModelBuilder,
   plRefsEqual,
 } from "@platforma-sdk/model";
-import { isDataset, isDatasetSubset } from "./datasets";
+import { datasetPairKey, filterIdOf, isDataset, isDatasetSubset } from "./datasets";
 import type { SequenceColumnFacts } from "./features";
 import { sequenceColumnFacts, sharedFeatures } from "./features";
+import type { PairFacts } from "./issues";
+import { argsIssuesOf } from "./issues";
+
+export { datasetPairKey } from "./datasets";
+export type { PairFacts, PairIssues } from "./issues";
+export { pairFactsOf, pairIssues } from "./issues";
 
 export type BlockData = {
   customBlockLabel: string;
@@ -38,6 +43,12 @@ export type BlockData = {
   mem?: number;
   cpu?: number;
   tableState: PlDataTableStateV2;
+  /**
+   * What the result pool says about the picked pair, for `argsIssues`, which cannot read the
+   * pool. Kept in sync by the UI; never reaches the workflow. Undefined until the UI first sees
+   * the pair's options, and then Run is not held back on it.
+   */
+  pairFacts?: PairFacts;
 };
 
 /** Data as stored before `subtitleLabel` replaced the UI-computed `defaultBlockLabel`. */
@@ -45,16 +56,17 @@ export type BlockDataV1 = Omit<BlockData, "subtitleLabel"> & {
   defaultBlockLabel: string;
 };
 
+/** A field the Run gate requires may be absent: `argsIssues` then keeps the block from running. */
 export type BlockArgs = {
-  targetRef: PlRef;
+  targetRef?: PlRef;
   /** `targetFilterRef` as its column id: the workflow stamps this string as the target-side
    *  outputs' `pl7.app/inputSubset`. Absent without a filter. */
   targetFilter?: string;
-  referenceRef: PlRef;
+  referenceRef?: PlRef;
   /** As targetFilter, for the reference. */
   referenceFilter?: string;
   sequenceType: "nucleotide" | "aminoacid";
-  feature: string;
+  feature?: string;
   useGeneMatching: boolean;
   mem?: number;
   cpu?: number;
@@ -66,10 +78,6 @@ const datasetOptionConfig = {
     addLabelAsSuffix: true,
   },
 };
-
-/** Column id of a subset filter: the form the workflow stamps as `pl7.app/inputSubset`. */
-const filterIdOf = (ref: PlRef | undefined): string | undefined =>
-  ref && createGlobalPObjectId(ref.blockId, ref.name);
 
 /**
  * The datasets one side can pick, each with its subset columns (`pl7.app/isSubset`, e.g.
@@ -118,10 +126,21 @@ function sequenceColumnsOf(
   return columns?.flatMap((c) => sequenceColumnFacts(c.spec) ?? []);
 }
 
-/** The target + reference pair, by column id: tags outputs with the datasets they were computed
- *  for, so the UI can tell them from ones left over from a previous pick. */
-export function datasetPairKey(targetRef: PlRef, referenceRef: PlRef): string {
-  return `${filterIdOf(targetRef)}|${filterIdOf(referenceRef)}`;
+/** Whether a dataset has both V and J gene columns on its key axis, as the workflow asks for them;
+ *  undefined while the pool is resolving. */
+function hasGenes(ctx: RenderCtxBase<unknown, BlockData>, ref: PlRef): boolean | undefined {
+  const hits = (gene: "VGene" | "JGene") =>
+    ctx.resultPool.getAnchoredPColumns({ main: ref }, [
+      {
+        axes: [{ anchor: "main", idx: 1 }],
+        name: "pl7.app/vdj/geneHit",
+        domain: { "pl7.app/vdj/reference": gene },
+      },
+    ]);
+  const v = hits("VGene");
+  const j = hits("JGene");
+  if (v === undefined || j === undefined) return undefined;
+  return v.length > 0 && j.length > 0;
 }
 
 const SELECT_DATASETS_HINT = "Select datasets";
@@ -174,11 +193,9 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
     cpu: data.cpu,
   }))
 
+  // Built from incomplete data too, so the platform sees what the block references before it can
+  // run. For complete data the args are what they were when this lambda threw instead.
   .args<BlockArgs>((data) => {
-    if (data.targetRef === undefined) throw new Error("No target ref");
-    if (data.referenceRef === undefined) throw new Error("No reference ref");
-    if (data.feature === undefined) throw new Error("No feature");
-
     const targetFilter = filterIdOf(data.targetFilterRef);
     const referenceFilter = filterIdOf(data.referenceFilterRef);
     return {
@@ -195,6 +212,9 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
     };
   })
 
+  // Run stays off while the pair cannot be matched; Settings shows the same reasons.
+  .argsIssues(argsIssuesOf)
+
   .output("targetOptions", (ctx) => datasetOptionsExcept(ctx, ctx.data.referenceRef))
 
   .output("referenceOptions", (ctx) => datasetOptionsExcept(ctx, ctx.data.targetRef))
@@ -206,12 +226,21 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
 
     const target = sequenceColumnsOf(ctx, targetRef);
     const reference = sequenceColumnsOf(ctx, referenceRef);
-    if (target === undefined || reference === undefined) return undefined;
+    const targetGenes = hasGenes(ctx, targetRef);
+    const referenceGenes = hasGenes(ctx, referenceRef);
+    if (
+      target === undefined ||
+      reference === undefined ||
+      targetGenes === undefined ||
+      referenceGenes === undefined
+    )
+      return undefined;
 
     return {
       forDatasets: datasetPairKey(targetRef, referenceRef),
       nucleotide: sharedFeatures(target, reference, "nucleotide"),
       aminoacid: sharedFeatures(target, reference, "aminoacid"),
+      genes: { target: targetGenes, reference: referenceGenes },
     };
   })
 

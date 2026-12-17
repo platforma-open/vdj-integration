@@ -1,5 +1,5 @@
-import type { PObjectSpec } from "@platforma-sdk/model";
-import { isPColumnSpec } from "@platforma-sdk/model";
+import type { PlRef, PObjectSpec } from "@platforma-sdk/model";
+import { createGlobalPObjectId, isPColumnSpec } from "@platforma-sdk/model";
 
 /**
  * Key axes of the datasets this block matches: bulk and single-cell clonotypes, and variants
@@ -23,3 +23,13 @@ export const isDataset = (spec: PObjectSpec): boolean =>
 /** A subset column keyed by one of the key axes alone: matching is per clonotype. */
 export const isDatasetSubset = (spec: PObjectSpec): boolean =>
   isPColumnSpec(spec) && spec.axesSpec.length === 1 && DATASET_KEY_AXES.has(spec.axesSpec[0].name);
+
+/** Column id of a subset filter: the form the workflow stamps as `pl7.app/inputSubset`. */
+export const filterIdOf = (ref: PlRef | undefined): string | undefined =>
+  ref && createGlobalPObjectId(ref.blockId, ref.name);
+
+/** The target + reference pair, by column id: tags outputs with the datasets they were computed
+ *  for, so the UI can tell them from ones left over from a previous pick. */
+export function datasetPairKey(targetRef: PlRef, referenceRef: PlRef): string {
+  return `${filterIdOf(targetRef)}|${filterIdOf(referenceRef)}`;
+}
