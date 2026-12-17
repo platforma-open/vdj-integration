@@ -7,6 +7,7 @@ const nt = (feature: string, more: Partial<SequenceColumnFacts> = {}): SequenceC
   feature,
   alphabet: "nucleotide",
   imputed: false,
+  chain: "/",
   ...more,
 });
 
@@ -78,8 +79,35 @@ describe("sharedFeatures", () => {
   });
 
   test("counts a region as observed when one of its columns is observed", () => {
-    const side = [nt("CDR3", { imputed: true }), nt("CDR3")];
+    const side = [
+      nt("CDR3", { imputed: true, chain: "A/primary" }),
+      nt("CDR3", { chain: "B/primary" }),
+    ];
     expect(sharedFeatures(side, side, "nucleotide")[0].imputed).toBe(false);
+  });
+
+  test("leaves out a region a numbered side has twice for one chain", () => {
+    // A sub-region named after the whole domain: neither column carries a scheme, and the
+    // workflow could not tell which to match on.
+    const a = { chain: "A/primary" };
+    const target = [
+      ...plate(["VDJRegion", "CDR3"], a),
+      nt("VDJRegion", a),
+      aa("VDJRegionInFrame", a),
+    ].filter((c) => c.alphabet === "nucleotide");
+    const reference = clonotyping();
+    expect(values(sharedFeatures(target, reference, "nucleotide"))).toEqual(["CDR3"]);
+  });
+
+  test("keeps a region a side has once for each of its chains", () => {
+    const target = [
+      ...plate(["VDJRegion", "CDR3"], { chain: "A/primary" }),
+      ...plate(["VDJRegion", "CDR3"], { chain: "B/primary" }),
+    ];
+    expect(values(sharedFeatures(target, clonotyping(), "nucleotide"))).toEqual([
+      "VDJRegion",
+      "CDR3",
+    ]);
   });
 
   test("ignores a numbered side's sub-regions, which carry no scheme", () => {
@@ -190,7 +218,19 @@ describe("sequenceColumnFacts", () => {
           { "pl7.app/vdj/imputed": "true" },
         ),
       ),
-    ).toEqual({ feature: "VDJRegion", alphabet: "nucleotide", imputed: true });
+    ).toEqual({ feature: "VDJRegion", alphabet: "nucleotide", imputed: true, chain: "/" });
+  });
+
+  test("reads the chain from the chain domains", () => {
+    const facts = sequenceColumnFacts(
+      spec({
+        "pl7.app/vdj/feature": "CDR3",
+        "pl7.app/alphabet": "aminoacid",
+        "pl7.app/vdj/scClonotypeChain": "B",
+        "pl7.app/vdj/scClonotypeChain/index": "secondary",
+      }),
+    );
+    expect(facts?.chain).toBe("B/secondary");
   });
 
   test("reads the scheme from the annotation, else from the domain", () => {

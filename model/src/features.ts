@@ -11,6 +11,9 @@ export type SequenceColumnFacts = {
   numberingSchema?: string;
   /** Filled in from the germline rather than read. */
   imputed: boolean;
+  /** The chain the column describes, as the workflow pairs columns by it: its chain and chain
+   *  index domains, both empty for a column with neither (a bulk dataset has one chain per row). */
+  chain: string;
 };
 
 /** One entry of the region list. */
@@ -29,6 +32,7 @@ export function sequenceColumnFacts(spec: PColumnSpec): SequenceColumnFacts | un
     alphabet,
     ...(numberingSchema !== undefined && { numberingSchema }),
     imputed: spec.annotations?.["pl7.app/vdj/imputed"] === "true",
+    chain: `${spec.domain?.["pl7.app/vdj/scClonotypeChain"] ?? ""}/${spec.domain?.["pl7.app/vdj/scClonotypeChain/index"] ?? ""}`,
   };
 }
 
@@ -200,7 +204,8 @@ const priorityOf = (feature: string): number => PRIORITY[feature] ?? 100;
 
 /**
  * A side's regions in one alphabet, each with whether it is imputed. A region with an observed
- * column counts as observed.
+ * column counts as observed. A region with two columns for one chain is left out: which of them
+ * to match on cannot be told, and the workflow stops on it.
  *
  * A side that numbers its regions also exports sequences of named sub-regions of a reference,
  * with no scheme. Those are not regions of the domain, so on such a side only columns with a
@@ -212,11 +217,17 @@ function featuresOf(
 ): Map<string, boolean> {
   const numbered = columns.some((c) => c.numberingSchema !== undefined);
   const features = new Map<string, boolean>();
+  const seen = new Set<string>();
+  const twice = new Set<string>();
   for (const column of columns) {
     if (column.alphabet !== alphabet) continue;
     if (numbered && column.numberingSchema === undefined && column.feature !== VDJ_REGION) continue;
+    const key = `${column.feature}|${column.chain}`;
+    if (seen.has(key)) twice.add(column.feature);
+    seen.add(key);
     const imputed = features.get(column.feature);
     features.set(column.feature, (imputed ?? true) && column.imputed);
   }
+  for (const feature of twice) features.delete(feature);
   return features;
 }
