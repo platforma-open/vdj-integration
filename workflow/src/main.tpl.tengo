@@ -2,7 +2,9 @@ wf := import("@platforma-sdk/workflow-tengo:workflow")
 exec := import("@platforma-sdk/workflow-tengo:exec")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
+ll := import("@platforma-sdk/workflow-tengo:ll")
 json := import("json")
+chains := import(":chains")
 outputs := import(":outputs")
 subsetTable := import(":subset-table")
 
@@ -132,45 +134,50 @@ wf.body(func(args) {
 	targetFilterColumn := filterColumnOf(args.targetFilter)
 	referenceFilterColumn := filterColumnOf(args.referenceFilter)
 
-	// Build target TSV
-	targetTsvBuilder := subsetTable.newTableBuilder(targetFilterColumn)
-	targetTsvBuilder.mem(mem)
-	targetTsvBuilder.cpu(cpu)
-	targetTsvBuilder.setAxisHeader(targetAxisSpec.name, "clonotypeKey")
+	// The model keeps Run off for a pair it can tell cannot be matched; a block set up without
+	// its UI is stopped here, with the same reasons, before anything runs.
+	regionName := args.feature + " " + (args.sequenceType == "nucleotide" ? "nucleotide" : "amino acid")
+	chainsOf := func(side, seqKey, vKey, jKey) {
+		seqs := columns.getColumns(seqKey)
+		if len(seqs) == 0 {
+			ll.panic("The %s dataset has no %s sequence: pick a matching region both datasets have.", side, regionName)
+		}
+		vGenes := columns.getColumns(vKey)
+		jGenes := columns.getColumns(jKey)
+		if args.useGeneMatching && (len(vGenes) == 0 || len(jGenes) == 0) {
+			ll.panic("The %s dataset has no V and J gene columns: turn off \"Require matching V and J genes\".", side)
+		}
+		res := chains.pairChains(seqs, vGenes, jGenes)
+		if !is_undefined(res.problem) {
+			ll.panic("The %s dataset cannot be matched on %s: %s.", side, regionName, res.problem)
+		}
+		if args.useGeneMatching && !chains.hasGenePair(res.chains) {
+			ll.panic("The %s dataset has no V and J gene columns of the chains its %s sequences describe: turn off \"Require matching V and J genes\".", side, regionName)
+		}
+		return res.chains
+	}
+	targetChains := chainsOf("target", "targetSequences", "targetVGenes", "targetJGenes")
+	refChains := chainsOf("reference", "refSequences", "refVGenes", "refJGenes")
 
-	targetSeqs := columns.getColumns("targetSequences")
-	for i, col in targetSeqs {
-		targetTsvBuilder.add(col, {header: "sequence_" + string(i)})
+	// One table per side: sequence_i with the vGene_i and jGene_i of the same chain.
+	chainTsv := func(sideChains, filterColumn, axisSpec) {
+		builder := subsetTable.newTableBuilder(filterColumn)
+		builder.mem(mem)
+		builder.cpu(cpu)
+		builder.setAxisHeader(axisSpec.name, "clonotypeKey")
+		for i, chain in sideChains {
+			builder.add(chain.sequence, {header: "sequence_" + string(i)})
+			if !is_undefined(chain.vGene) {
+				builder.add(chain.vGene, {header: "vGene_" + string(i)})
+			}
+			if !is_undefined(chain.jGene) {
+				builder.add(chain.jGene, {header: "jGene_" + string(i)})
+			}
+		}
+		return builder.build()
 	}
-	targetVGenes := columns.getColumns("targetVGenes")
-	for i, col in targetVGenes {
-		targetTsvBuilder.add(col, {header: "vGene_" + string(i)})
-	}
-	targetJGenes := columns.getColumns("targetJGenes")
-	for i, col in targetJGenes {
-		targetTsvBuilder.add(col, {header: "jGene_" + string(i)})
-	}
-	targetTsv := targetTsvBuilder.build()
-
-	// Build reference TSV
-	refTsvBuilder := subsetTable.newTableBuilder(referenceFilterColumn)
-	refTsvBuilder.mem(mem)
-	refTsvBuilder.cpu(cpu)
-	refTsvBuilder.setAxisHeader(referenceAxisSpec.name, "clonotypeKey")
-
-	refSeqs := columns.getColumns("refSequences")
-	for i, col in refSeqs {
-		refTsvBuilder.add(col, {header: "sequence_" + string(i)})
-	}
-	refVGenes := columns.getColumns("refVGenes")
-	for i, col in refVGenes {
-		refTsvBuilder.add(col, {header: "vGene_" + string(i)})
-	}
-	refJGenes := columns.getColumns("refJGenes")
-	for i, col in refJGenes {
-		refTsvBuilder.add(col, {header: "jGene_" + string(i)})
-	}
-	refTsv := refTsvBuilder.build()
+	targetTsv := chainTsv(targetChains, targetFilterColumn, targetAxisSpec)
+	refTsv := chainTsv(refChains, referenceFilterColumn, referenceAxisSpec)
 
 	// Build abundance TSVs (sampleId + clonotypeKey + abundance)
 	targetAbundanceCol := columns.getColumn("targetAbundance")
@@ -230,11 +237,26 @@ wf.body(func(args) {
 	}, targetAxisSpec, referenceAxisSpec, blockId, mem, cpu,
 		{ target: args.targetFilter, reference: args.referenceFilter })
 
+	// The columns of each side as the tables above hold them, chain by chain.
+	columnsOf := func(sideChains) {
+		res := { seqs: [], vGenes: [], jGenes: [] }
+		for chain in sideChains {
+			res.seqs = append(res.seqs, chain.sequence)
+			if !is_undefined(chain.vGene) {
+				res.vGenes = append(res.vGenes, chain.vGene)
+			}
+			if !is_undefined(chain.jGene) {
+				res.jGenes = append(res.jGenes, chain.jGene)
+			}
+		}
+		return res
+	}
+
 	// Build output and export pFrames
 	outputPFrames := outputs.buildOutputPFrames(
 		matchResults,
-		{ seqs: targetSeqs, vGenes: targetVGenes, jGenes: targetJGenes },
-		{ seqs: refSeqs, vGenes: refVGenes, jGenes: refJGenes },
+		columnsOf(targetChains),
+		columnsOf(refChains),
 		targetAxisSpec, referenceAxisSpec, blockId, mem, cpu
 	)
 

@@ -1,0 +1,82 @@
+// Pairs a dataset's sequence and gene columns by the chain they describe. The result pool lists
+// columns in no promised order, so a gene column is put next to the sequence column whose chain
+// domains it shares, never next to the one listed at the same position.
+
+maps := import("@platforma-sdk/workflow-tengo:maps")
+
+CHAIN := "pl7.app/vdj/scClonotypeChain"
+CHAIN_INDEX := "pl7.app/vdj/scClonotypeChain/index"
+
+/**
+ * The chain a column describes: its chain and chain index domains, both empty for a column with
+ * neither (a bulk dataset has one chain per row).
+ */
+chainKey := func(spec) {
+	domain := is_undefined(spec.domain) ? {} : spec.domain
+	chain := is_undefined(domain[CHAIN]) ? "" : domain[CHAIN]
+	index := is_undefined(domain[CHAIN_INDEX]) ? "" : domain[CHAIN_INDEX]
+	return chain + "/" + index
+}
+
+describeKey := func(key) {
+	return key == "/" ? "(no chain domain)" : key
+}
+
+/**
+ * One entry per sequence column, ordered by chain: `{ key, sequence, vGene, jGene }`, a gene
+ * undefined when no gene column describes that chain. A gene column of a chain without a sequence
+ * column is left out. Returns `{ chains }`, or `{ problem }` when two columns of one kind describe the
+ * same chain, so which one to match on cannot be told.
+ *
+ * @param seqs, vGenes, jGenes: [{ spec, ... }] - columns as the bundle returns them
+ */
+pairChains := func(seqs, vGenes, jGenes) {
+	byKey := {}
+	for col in seqs {
+		key := chainKey(col.spec)
+		if !is_undefined(byKey[key]) {
+			return { problem: "two sequence columns of the matching region describe chain " + describeKey(key) }
+		}
+		byKey[key] = { key: key, sequence: col }
+	}
+
+	addGenes := func(cols, field, what) {
+		for col in cols {
+			key := chainKey(col.spec)
+			chain := byKey[key]
+			if is_undefined(chain) {
+				continue
+			}
+			if !is_undefined(chain[field]) {
+				return "two " + what + " columns describe chain " + describeKey(key)
+			}
+			chain[field] = col
+		}
+		return undefined
+	}
+	err := addGenes(vGenes, "vGene", "V gene")
+	if is_undefined(err) {
+		err = addGenes(jGenes, "jGene", "J gene")
+	}
+	if !is_undefined(err) {
+		return { problem: err }
+	}
+
+	return { chains: maps.getValues(byKey) }
+}
+
+/** Whether at least one chain has both a V and a J gene column. */
+hasGenePair := func(chains) {
+	for chain in chains {
+		if !is_undefined(chain.vGene) && !is_undefined(chain.jGene) {
+			return true
+		}
+	}
+	return false
+}
+
+export {
+	chainKey: chainKey,
+	pairChains: pairChains,
+	hasGenePair: hasGenePair
+}
