@@ -16,6 +16,8 @@ import {
   plRefsEqual,
 } from "@platforma-sdk/model";
 import { isDataset, isDatasetSubset } from "./datasets";
+import type { SequenceColumnFacts } from "./features";
+import { sequenceColumnFacts, sharedFeatures } from "./features";
 
 export type BlockData = {
   customBlockLabel: string;
@@ -92,6 +94,28 @@ function datasetOptionsExcept(
       const label = labeled.find((l) => plRefsEqual(l.ref, option.primary.ref, true))?.label;
       return label === undefined ? option : { ...option, primary: { ...option.primary, label } };
     });
+}
+
+/**
+ * The region sequence columns of one dataset, in both alphabets. Scoped to the dataset's key
+ * axis: a selector without `axes` carries no anchor reference and is matched against the whole
+ * result pool, so another dataset's regions would show up as this one's. Of a single-cell
+ * dataset only the primary chains count.
+ */
+function sequenceColumnsOf(
+  ctx: RenderCtxBase<unknown, BlockData>,
+  ref: PlRef,
+): SequenceColumnFacts[] | undefined {
+  const isSingleCell =
+    ctx.resultPool.getPColumnSpecByRef(ref)?.axesSpec[1]?.name === "pl7.app/vdj/scClonotypeKey";
+  const columns = ctx.resultPool.getAnchoredPColumns({ main: ref }, [
+    {
+      axes: [{ anchor: "main", idx: 1 }],
+      name: "pl7.app/vdj/sequence",
+      ...(isSingleCell && { domain: { "pl7.app/vdj/scClonotypeChain/index": "primary" } }),
+    },
+  ]);
+  return columns?.flatMap((c) => sequenceColumnFacts(c.spec) ?? []);
 }
 
 /** The target + reference pair, by column id: tags outputs with the datasets they were computed
@@ -180,59 +204,14 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
     const referenceRef = ctx.data.referenceRef;
     if (targetRef === undefined || referenceRef === undefined) return undefined;
 
-    const isTargetSingleCell =
-      ctx.resultPool.getPColumnSpecByRef(targetRef)?.axesSpec[1].name ===
-      "pl7.app/vdj/scClonotypeKey";
-    const isRefSingleCell =
-      ctx.resultPool.getPColumnSpecByRef(referenceRef)?.axesSpec[1].name ===
-      "pl7.app/vdj/scClonotypeKey";
-
-    const priority: Record<string, number> = { VDJRegion: 0, VDJRegionInFrame: 1, CDR3: 2 };
-
-    const featuresForAlphabet = (
-      alphabet: "nucleotide" | "aminoacid",
-    ): { label: string; value: string }[] | undefined => {
-      const targetDomain: Record<string, string> = { "pl7.app/alphabet": alphabet };
-      if (isTargetSingleCell) targetDomain["pl7.app/vdj/scClonotypeChain/index"] = "primary";
-
-      const refDomain: Record<string, string> = { "pl7.app/alphabet": alphabet };
-      if (isRefSingleCell) refDomain["pl7.app/vdj/scClonotypeChain/index"] = "primary";
-
-      const targetCols = ctx.resultPool.getAnchoredPColumns({ main: targetRef }, [
-        { name: "pl7.app/vdj/sequence", domain: targetDomain },
-      ]);
-      const refCols = ctx.resultPool.getAnchoredPColumns({ main: referenceRef }, [
-        { name: "pl7.app/vdj/sequence", domain: refDomain },
-      ]);
-      if (targetCols === undefined || refCols === undefined) return undefined;
-
-      const extractFeatures = (cols: typeof targetCols) => {
-        const features = new Set<string>();
-        for (const col of cols) {
-          const feature = col.spec?.domain?.["pl7.app/vdj/feature"];
-          if (feature) features.add(feature);
-        }
-        return features;
-      };
-
-      const targetFeatures = extractFeatures(targetCols);
-      const refFeatures = extractFeatures(refCols);
-      const intersection = [...targetFeatures].filter((f) => refFeatures.has(f));
-
-      intersection.sort((a, b) => {
-        const pa = priority[a] ?? 100;
-        const pb = priority[b] ?? 100;
-        if (pa !== pb) return pa - pb;
-        return a.localeCompare(b);
-      });
-
-      return intersection.map((f) => ({ label: f, value: f }));
-    };
+    const target = sequenceColumnsOf(ctx, targetRef);
+    const reference = sequenceColumnsOf(ctx, referenceRef);
+    if (target === undefined || reference === undefined) return undefined;
 
     return {
       forDatasets: datasetPairKey(targetRef, referenceRef),
-      nucleotide: featuresForAlphabet("nucleotide"),
-      aminoacid: featuresForAlphabet("aminoacid"),
+      nucleotide: sharedFeatures(target, reference, "nucleotide"),
+      aminoacid: sharedFeatures(target, reference, "aminoacid"),
     };
   })
 

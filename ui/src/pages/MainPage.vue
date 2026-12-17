@@ -79,22 +79,19 @@ const featureOptions = computed(() => {
   return currentOptionsByType.value?.[app.model.data.sequenceType];
 });
 
-// Auto-select first available feature whenever the options for the current
-// sequence type change, or when the current selection becomes invalid. Nothing is
-// touched while they are computed, so reopening the block keeps the choice.
+// Auto-select the first observed feature whenever the options for the current
+// sequence type change, or when the current selection becomes invalid. An imputed
+// feature is never picked here, only by the user. Nothing is touched while the
+// options are computed, so reopening the block keeps the choice.
 // Watched by content: the SDK patches outputs in place.
 watch(
   () => JSON.stringify(featureOptions.value ?? null),
   () => {
     const options = featureOptions.value;
     if (options === undefined) return;
-    if (options.length === 0) {
-      app.model.data.feature = undefined;
-      return;
-    }
     const current = app.model.data.feature;
     if (current && options.some((o) => o.value === current)) return;
-    app.model.data.feature = options[0].value;
+    app.model.data.feature = options.find((o) => !o.imputed)?.value;
   },
   { immediate: true },
 );
