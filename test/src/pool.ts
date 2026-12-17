@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { PColumnSpec } from "@platforma-sdk/model";
+import type { PColumnSpec, PTableHandle } from "@platforma-sdk/model";
 import { pTableValue } from "@platforma-sdk/model";
 import type { ML } from "@platforma-sdk/test";
 
@@ -32,29 +32,60 @@ export async function columnRows(
     const table = await computable.getValue();
     if (table.type !== "ok")
       throw new Error(`Pool table refused: ${JSON.stringify(table.refused)}`);
-    const driver = ml.driverKit.pFrameDriver;
-    const specs = await driver.getSpec(table.handle);
-    const data = await driver.getData(
-      table.handle,
-      specs.map((_, i) => i),
-    );
-    const rows = (await driver.getShape(table.handle)).rows;
-    const cell = (column: number, row: number): Cell => {
-      const value = pTableValue(data[column], row, { na: undefined });
-      return typeof value === "string" || typeof value === "number" ? value : undefined;
-    };
-    return Array.from({ length: rows }, (_, row) => {
+    const { columns, rows } = await tableRows(ml, table.handle);
+    return rows.map((cells) => {
       const axes: Record<string, Cell> = {};
       let value: Cell;
-      specs.forEach((spec, column) => {
-        if (spec.type === "axis") axes[spec.id.name] = cell(column, row);
-        else value = cell(column, row);
+      columns.forEach((column, i) => {
+        if (column.type === "axis") axes[column.name] = cells[i];
+        else value = cells[i];
       });
       return { axes, value };
     });
   } finally {
     computable.resetState();
   }
+}
+
+/** A column of a p-table as a reader needs it: an axis or a column, its name and label. */
+export type TableColumn = {
+  type: "axis" | "column";
+  name: string;
+  label?: string;
+  domain?: Record<string, string>;
+};
+
+/** A p-table's columns and every row of it, cell by cell in column order. */
+export async function tableRows(
+  ml: ML.MiddleLayer,
+  handle: PTableHandle,
+): Promise<{ columns: TableColumn[]; rows: Cell[][] }> {
+  const driver = ml.driverKit.pFrameDriver;
+  const specs = await driver.getSpec(handle);
+  const data = await driver.getData(
+    handle,
+    specs.map((_, i) => i),
+  );
+  const count = (await driver.getShape(handle)).rows;
+  const cell = (column: number, row: number): Cell => {
+    const value = pTableValue(data[column], row, { na: undefined });
+    return typeof value === "string" || typeof value === "number" ? value : undefined;
+  };
+  const columns = specs.map((s): TableColumn => ({
+    type: s.type,
+    name: s.type === "axis" ? s.id.name : s.spec.name,
+    label: s.spec.annotations?.["pl7.app/label"],
+    domain: s.spec.domain,
+  }));
+  const rows = Array.from({ length: count }, (_, row) =>
+    specs.map((_, column) => cell(column, row)),
+  );
+  return { columns, rows };
+}
+
+/** A table handle read from an output, which the test sees untyped. */
+export function isTableHandle(value: unknown): value is PTableHandle {
+  return typeof value === "string" && value.length > 0;
 }
 
 /** A molecule the NGS reads were made from: its id (`P1-A01-H`), chain and V(D)J domain. */

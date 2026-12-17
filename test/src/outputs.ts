@@ -94,13 +94,32 @@ export function pairOptions(value: unknown): PairOptions | undefined {
   return { forDatasets: value.forDatasets, nucleotide, aminoacid, genes: { target, reference } };
 }
 
-export type SideStats = { matched: number; total: number };
+export type SideStats = {
+  matched: number;
+  total: number;
+  /** Of the matched, those whose best match is identical: present after a search for close
+   *  matches. */
+  exact?: number;
+  minLen?: number;
+  maxLen?: number;
+  skipped?: unknown;
+};
 export type MatchStats = { target: SideStats; reference: SideStats; sharedGenes?: unknown };
+
+const optionalNumber = (value: unknown) => (typeof value === "number" ? value : undefined);
 
 function sideStats(value: unknown): SideStats | undefined {
   if (!isRecord(value)) return undefined;
   const { matched, total } = value;
-  return typeof matched === "number" && typeof total === "number" ? { matched, total } : undefined;
+  if (typeof matched !== "number" || typeof total !== "number") return undefined;
+  return {
+    matched,
+    total,
+    exact: optionalNumber(value.exact),
+    minLen: optionalNumber(value.minLen),
+    maxLen: optionalNumber(value.maxLen),
+    skipped: value.skipped,
+  };
 }
 
 /** The `matchStats` output: matched and total clonotypes per side, and what else it carries. */
