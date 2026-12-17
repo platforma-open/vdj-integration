@@ -95,3 +95,50 @@ Test_region_columns_skip_a_numbered_sides_sub_regions := func() {
 	mixcr := [seq("CDR3", "nucleotide"), seq("CDR3", "aminoacid")]
 	test.isEqual([mixcr[0]], borders.regionColumns(mixcr, "CDR3", "nucleotide"), "a side that numbers nothing")
 }
+
+// The columns of each producer, as far as the border rules read them.
+PLATE := [
+	seq("VDJRegion", "nucleotide"), seq("VDJRegion", "aminoacid"),
+	seq("CDR3", "nucleotide", "imgt"), seq("CDR3", "aminoacid", "imgt"),
+	seq("FR3", "nucleotide", "imgt"), seq("FR3", "aminoacid", "imgt")
+]
+CLONOTYPING := [
+	seq("VDJRegion", "nucleotide"), seq("VDJRegionInFrame", "aminoacid"), seq("FR4InFrame", "aminoacid"),
+	seq("CDR3", "nucleotide"), seq("CDR3", "aminoacid"), seq("FR3", "nucleotide"), seq("CDR1_TO_FR4", "nucleotide")
+]
+// mixcr-clonotyping assembled by CDR3: no whole domain at all.
+CLONOTYPING_BY_CDR3 := [seq("CDR3", "nucleotide"), seq("CDR3", "aminoacid")]
+
+Test_match_sides_name_a_side_without_the_region := func() {
+	test.isEqual(
+		{ problem: "The target dataset has no VDJRegionInFrame amino acid sequence: pick a matching region both datasets have." },
+		borders.matchSides(PLATE, CLONOTYPING, "VDJRegionInFrame", "aminoacid"),
+		"an in-frame region only MiXCR has")
+	test.isEqual(
+		{ problem: "The target dataset has no FR4InFrame amino acid sequence: pick a matching region both datasets have." },
+		borders.matchSides(PLATE, CLONOTYPING, "FR4InFrame", "aminoacid"),
+		"FR4InFrame")
+	test.isEqual(
+		{ problem: "The reference dataset has no VDJRegion nucleotide sequence: pick a matching region both datasets have." },
+		borders.matchSides(PLATE, CLONOTYPING_BY_CDR3, "VDJRegion", "nucleotide"),
+		"a reference without the whole domain")
+	test.isEqual(
+		{ problem: "The target dataset has no CDR1_TO_FR4 nucleotide sequence: pick a matching region both datasets have." },
+		borders.matchSides(PLATE, CLONOTYPING, "CDR1_TO_FR4", "nucleotide"),
+		"a region the rules do not name")
+	test.isEqual(
+		{ problem: "The reference dataset has no CDR1_TO_FR4 nucleotide sequence: pick a matching region both datasets have." },
+		borders.matchSides(CLONOTYPING, PLATE, "CDR1_TO_FR4", "nucleotide"),
+		"the same, with the numbered side as the reference")
+}
+
+Test_match_sides_blame_the_borders_only_when_both_sides_have_the_region := func() {
+	test.isEqual(
+		{ problem: "The datasets draw the borders of FR3 nucleotide differently, and the block does not match them on it: pick another matching region." },
+		borders.matchSides(PLATE, CLONOTYPING, "FR3", "nucleotide"),
+		"FR3")
+	test.isEqual(
+		{ match: { target: { feature: "VDJRegion", trim: [0, 0] }, reference: { feature: "VDJRegionInFrame", trim: [0, 0] } } },
+		borders.matchSides(PLATE, CLONOTYPING, "VDJRegion", "aminoacid"),
+		"a region the block evens out")
+}

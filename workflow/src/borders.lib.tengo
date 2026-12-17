@@ -119,8 +119,31 @@ regionColumns := func(columns, feature, alphabet) {
 	})
 }
 
+/**
+ * How the sides are matched on a region, from their sequence columns: `{ match }`, as
+ * `regionMatch` gives it, or `{ problem }`, which says to the user why they cannot be. A side
+ * without the region is named as such; only when both have it do the borders stand in the way.
+ */
+matchSides := func(targetColumns, referenceColumns, feature, alphabet) {
+	specs := func(columns) {
+		return slices.map(columns, func(c) { return c.spec })
+	}
+	match := regionMatch(sideBorders(specs(targetColumns)), sideBorders(specs(referenceColumns)), feature, alphabet)
+	if !is_undefined(match) {
+		return { match: match }
+	}
+	region := feature + " " + (alphabet == "nucleotide" ? "nucleotide" : "amino acid")
+	for side in [["target", targetColumns], ["reference", referenceColumns]] {
+		if len(regionColumns(side[1], feature, alphabet)) == 0 {
+			return { problem: format("The %s dataset has no %s sequence: pick a matching region both datasets have.", side[0], region) }
+		}
+	}
+	return { problem: format("The datasets draw the borders of %s differently, and the block does not match them on it: pick another matching region.", region) }
+}
+
 export {
 	sideBorders: sideBorders,
 	regionMatch: regionMatch,
-	regionColumns: regionColumns
+	regionColumns: regionColumns,
+	matchSides: matchSides
 }

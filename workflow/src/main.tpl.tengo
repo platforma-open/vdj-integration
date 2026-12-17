@@ -134,21 +134,11 @@ wf.body(func(args) {
 	regionName := args.feature + " " + (args.sequenceType == "nucleotide" ? "nucleotide" : "amino acid")
 	targetAllSeqs := columns.getColumns("targetSequences")
 	refAllSeqs := columns.getColumns("refSequences")
-	specsOf := func(cols) {
-		res := []
-		for c in cols {
-			res = append(res, c.spec)
-		}
-		return res
+	sides := borders.matchSides(targetAllSeqs, refAllSeqs, args.feature, args.sequenceType)
+	if !is_undefined(sides.problem) {
+		ll.panic("%s", sides.problem)
 	}
-	match := borders.regionMatch(
-		borders.sideBorders(specsOf(targetAllSeqs)),
-		borders.sideBorders(specsOf(refAllSeqs)),
-		args.feature,
-		args.sequenceType)
-	if is_undefined(match) {
-		ll.panic("The datasets draw the borders of %s differently, and the block cannot even them out: pick another matching region.", regionName)
-	}
+	match := sides.match
 
 	chainsOf := func(side, allSeqs, region, vKey, jKey) {
 		seqs := borders.regionColumns(allSeqs, region.feature, args.sequenceType)
