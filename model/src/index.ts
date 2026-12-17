@@ -14,10 +14,11 @@ import {
   DataModelBuilder,
   plRefsEqual,
 } from "@platforma-sdk/model";
-import { datasetPairKey, filterIdOf, isDataset, isDatasetSubset } from "./datasets";
+import { datasetPairKey, isDataset, isDatasetSubset } from "./datasets";
 import type { SequenceColumnFacts } from "./features";
 import { sequenceColumnFacts, sharedFeatures } from "./features";
 import type { PairFacts } from "./issues";
+import { argsOf } from "./args";
 import { argsIssuesOf } from "./issues";
 import { parseMatchStats } from "./stats";
 
@@ -196,24 +197,7 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
     cpu: data.cpu,
   }))
 
-  // Built from incomplete data too, so the platform sees what the block references before it can
-  // run. For complete data the args are what they were when this lambda threw instead.
-  .args<BlockArgs>((data) => {
-    const targetFilter = filterIdOf(data.targetFilterRef);
-    const referenceFilter = filterIdOf(data.referenceFilterRef);
-    return {
-      targetRef: data.targetRef,
-      // Absent without a filter, so unfiltered args are unchanged.
-      ...(targetFilter !== undefined && { targetFilter }),
-      referenceRef: data.referenceRef,
-      ...(referenceFilter !== undefined && { referenceFilter }),
-      sequenceType: data.sequenceType,
-      feature: data.feature,
-      useGeneMatching: data.useGeneMatching,
-      mem: data.mem,
-      cpu: data.cpu,
-    };
-  })
+  .args<BlockArgs>(argsOf)
 
   // Run stays off while the pair cannot be matched; Settings shows the same reasons.
   .argsIssues(argsIssuesOf)
