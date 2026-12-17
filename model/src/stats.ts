@@ -4,8 +4,8 @@ export type SideStats = {
   matched: number;
   total: number;
   pct: string;
-  /** Of the matched clonotypes, those whose best match is identical. Absent from exact runs that
-   *  cut no sequence. */
+  /** Of the matched clonotypes, those whose best match has no differences: with two chains, on
+   *  one chain, the other may differ. Absent from exact runs that cut no sequence. */
   exact?: number;
   /** The shortest and the longest sequence compared, after the cut; with a search for close
    *  matches, of the sequences it searched. Absent as `exact` is, and when the side had nothing to
@@ -103,11 +103,12 @@ export function geneNamesWarning(
 }
 
 /** One side's line of the summary: matched of all and, after a search for close matches, how
- *  many of the matched are identical. */
+ *  many of the matched have no differences. Not "identical": a clonotype with two chains has
+ *  none when one chain is identical, whatever the other. */
 export function sideSummary(side: SideStats): string {
   const line = `${side.matched}/${side.total} (${side.pct}%) matched`;
   return side.skipped !== undefined && side.exact !== undefined
-    ? `${line}, of them ${side.exact} exact`
+    ? `${line}, of them ${side.exact} with 0 differences`
     : line;
 }
 

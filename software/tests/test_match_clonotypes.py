@@ -383,6 +383,33 @@ def test_pairs_add_close_matches_to_the_exact_ones(tmp_path, monkeypatch):
     )
 
 
+def test_one_identical_chain_gives_a_pair_no_differences_whatever_the_other_chain(tmp_path, monkeypatch):
+    """Today's rule, pinned so that a change to it shows: two clonotypes with two chains are linked
+    by any one chain, and the pair keeps the fewest differences of its chains. Here the light
+    chains are identical and the heavy ones differ in every letter, yet the pair has 0 differences,
+    confidence 1.0 and counts as exact."""
+    light = {"sequence_1": "TTTTTTTTTT", "vGene_1": "IGKV1*01", "jGene_1": "IGKJ1*01"}
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[{**chain("t1", "AAAAAAAAAA"), **light}],
+        reference=[{**chain("r1", "CCCCCCCCCC"), **light}],
+        target_abundance=abundance(("s1", "t1", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+        extra=["--pairs", write_pairs(tmp_path / "pairs.tsv", [])],
+    )
+    assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink", "t1\tr1\t1.0")
+    assert out["targetMatchCount"] == tsv(
+        "clonotypeKey\tmatchCount\tconfidence\teditDistance",
+        "t1\t1\t1.0\t0",
+    )
+    assert out["stats"] == tsv(
+        "side\tmatched\ttotal\texact\tdropped\tminLen\tmaxLen\tsharedVGenes\tsharedJGenes",
+        "target\t1\t1\t1\t0\t10\t10\t2\t2",
+        "reference\t1\t1\t1\t0\t10\t10\t2\t2",
+    )
+
+
 def test_pairs_without_any_match_still_write_every_column(tmp_path, monkeypatch):
     out = run(
         tmp_path,

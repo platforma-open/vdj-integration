@@ -5,7 +5,7 @@ json := import("json")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
 
-DISTANCE_DESCRIPTION := "Letters that differ between the clonotype's region and its best match's, after the borders are evened out. 0 is the same sequence on this region, not outside it. A close match can be a somatic mutant of the clone as well as a read with errors; insertions and deletions are not searched for."
+DISTANCE_DESCRIPTION := "Letters that differ between the clonotype's region and its best match's, after the borders are evened out. Clonotypes with two chains match on either chain, and the count is that of the closer one: 0 means one chain has the same sequence on this region, while the other chain may differ in any number of letters. Nothing outside the region is compared. A close match can be a somatic mutant of the clone as well as a read with errors; insertions and deletions are not searched for."
 
 /** The name of the column of differences, without the side: "Differences in CDR3 nt". */
 distanceLabel := func(distance) {

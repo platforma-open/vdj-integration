@@ -241,7 +241,7 @@ def write_match_count(best: pl.DataFrame, own: str, path: str, extended: bool):
 
 def write_stats(path: str, sides: list[dict], extended: bool, searched: bool):
     """Per side: clonotypes matched and in total. In the extended output also the clonotypes whose
-    best match is exact, the chain sequences dropped by trimming (`dropped`), and the shortest and
+    best match is exact (with two chains, on one of them), the chain sequences dropped by trimming (`dropped`), and the shortest and
     the longest sequence compared (`minLen`, `maxLen`). With a search, the lengths are those of the
     sequences it searched, which its identity threshold is applied to, and the chain sequences it
     skipped are counted by reason (`skipped*`, see prepare_search.py). `matched`, `total` and

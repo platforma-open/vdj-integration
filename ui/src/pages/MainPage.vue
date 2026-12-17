@@ -295,7 +295,9 @@ const tableSettings = usePlDataTableSettingsV2({
           may also differ in a few letters, up to the identity below, such as a read with a
           base-call error. A close match may as well be a somatic mutant of the clone, a different
           member of its family. Insertions and deletions are not searched for. Each match shows its
-          number of differences; 0 means the same sequence on this region, not outside it.
+          number of differences on this region, not outside it. Clonotypes with two chains match on
+          either chain and show the closer chain's count: 0 means one chain is the same, while the
+          other may differ in any number of letters.
         </template>
       </PlBtnGroup>
       <template v-if="matchingMode === 'fuzzy'">

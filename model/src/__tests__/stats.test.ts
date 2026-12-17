@@ -85,9 +85,9 @@ describe("geneNamesWarning", () => {
 describe("sideSummary", () => {
   const side = { matched: 5, total: 6, pct: "83.3", exact: 4 };
 
-  test("adds the exact ones after a search for close matches", () => {
+  test("adds those with no differences after a search for close matches", () => {
     expect(sideSummary({ ...side, skipped: { empty: 0, letters: 0, genes: 0 } })).toBe(
-      "5/6 (83.3%) matched, of them 4 exact",
+      "5/6 (83.3%) matched, of them 4 with 0 differences",
     );
   });
 

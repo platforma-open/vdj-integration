@@ -12,7 +12,7 @@ This block bridges the two. It finds clonotypes present in both datasets and car
 
 By default sequences match only when identical on the region. The block can also match sequences that differ in a few letters, such as a clone read on plates with a base-call error and its clonotype in a repertoire. The number of differences is reported for every match.
 
-Ambiguity is handled explicitly rather than silently. When a target clonotype matches several reference candidates, the block picks the closest, then the most abundant, and reports a **confidence score**: 1.0 for a unique identical match, lower when the match was ambiguous or not identical. That means an uncertain match is visible in the data instead of indistinguishable from a certain one.
+Ambiguity is handled explicitly rather than silently. When a target clonotype matches several reference candidates, the block picks the closest, then the most abundant, and reports a **confidence score**: 1.0 for a unique identical match (with two chains, identical on one of them), lower when the match was ambiguous or not identical. That means an uncertain match is visible in the data instead of indistinguishable from a certain one.
 
 Once matched, *any* column from the reference becomes accessible on the matched target clonotypes — paired chains, liabilities, cluster labels, abundance — and usable in [Lead Selection](https://github.com/platforma-open/antibody-tcr-lead-selection), [Graph Maker](https://github.com/platforma-open/graph-maker), [MiXCR SHM Trees](https://github.com/platforma-open/mixcr-shm-trees), and the rest. A match summary reports how many clonotypes from each side were matched, so you can see the join's coverage before relying on it.
 
@@ -30,9 +30,9 @@ Once matched, *any* column from the reference becomes accessible on the matched 
 | Close matches | Substitutions only; insertions and deletions are not searched for. Default identity 0.95 on CDR3 and 0.99 on the whole V domain: one and three substitutions on a typical length |
 | Alphabet | Nucleotide or amino acid |
 | Optional criteria | V and J gene matching at gene level |
-| Ambiguity handling | Closest, then most abundant candidate selected; confidence score of 1.0 for unique identical matches, lower when ambiguous or not identical |
+| Ambiguity handling | Closest, then most abundant candidate selected; confidence score of 1.0 for unique identical matches (with two chains, identical on one of them), lower when ambiguous or not identical |
 | Result | Any reference column becomes accessible on matched target clonotypes |
-| Reporting | Match summary showing how many clonotypes matched from each side and, with close matches, how many of them are identical; the number of differences of every match |
+| Reporting | Match summary showing how many clonotypes matched from each side and, with close matches, how many of them have no differences; the number of differences of every match |
 
 ## Use cases
 
@@ -57,11 +57,13 @@ Against a clone set numbered by a scheme, such as Clone Annotation's, the block 
 
 ### What happens when a clonotype matches more than one candidate?
 
-The candidate with the fewest differences is selected, and among equally close ones the most abundant. The confidence score is the selected candidate's abundance over that of all equally close candidates, times the identity of the match: 1 minus the differences over the length of the region compared. When a pair is found on more than one chain, the chain with the fewest differences gives the identity and, among chains with as few, the one with the higher identity, which is the longer one. So the score drops below 1.0 when the match was ambiguous or not identical. Filtering on confidence lets you keep only unambiguous matches when that matters.
+The candidate with the fewest differences is selected, and among equally close ones the most abundant. The confidence score is the selected candidate's abundance over that of all equally close candidates, times the identity of the match: 1 minus the differences over the length of the region compared. Two clonotypes with two chains, heavy and light, match when either chain matches; the other chain is not required to. When a pair is found on more than one chain, the chain with the fewest differences gives the identity and, among chains with as few, the one with the higher identity, which is the longer one. So the score drops below 1.0 when the match was ambiguous or not identical. Filtering on confidence lets you keep only unambiguous matches when that matters.
 
 ### What should I do with the confidence score?
 
-Treat 1.0 as a unique, identical match. Lower values mean several reference clonotypes were plausible, or the match is close rather than identical. For anything where the wrong pairing would be expensive — expression, for instance — filter to unique matches. After a run that allows substitutions, filter on **Differences = 0** to keep only identical sequences; a run of identical sequences has no other matches.
+Treat 1.0 as a unique, identical match. Lower values mean several reference clonotypes were plausible, or the match is close rather than identical. For anything where the wrong pairing would be expensive — expression, for instance — filter to unique matches. After a run that allows substitutions, filter on **Differences = 0** to keep only matches identical on the region; a run of identical sequences has no other matches.
+
+With two chains, "identical" means one chain: the number of differences and the confidence are those of the closer chain, and the other chain may differ in any number of letters. A shared light chain, common among antibodies, is enough for 0 differences and a confidence of 1.0. Neither the filter on **Differences = 0** nor the confidence tells such a pair from one where both chains agree.
 
 ### Can it match sequences that are not identical?
 
