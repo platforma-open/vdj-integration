@@ -4,6 +4,7 @@ assets := import("@platforma-sdk/workflow-tengo:assets")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
 ll := import("@platforma-sdk/workflow-tengo:ll")
 json := import("json")
+borders := import(":borders")
 chains := import(":chains")
 outputs := import(":outputs")
 subsetTable := import(":subset-table")
@@ -34,14 +35,11 @@ wf.prepare(func(args) {
 		}
 	}, "referenceAbundance")
 
-	// target sequences
+	// target sequences, every region: their specs say how the region's borders were drawn, and
+	// which column the region is on this side (see borders.lib.tengo)
 	bundleBuilder.addMulti({
 		axes: [{ anchor: "target", idx: 1 }],
-		name: "pl7.app/vdj/sequence",
-		domain: {
-			"pl7.app/alphabet": args.sequenceType,
-			"pl7.app/vdj/feature": args.feature
-		}
+		name: "pl7.app/vdj/sequence"
 	}, "targetSequences")
 
 	// target V genes
@@ -62,14 +60,10 @@ wf.prepare(func(args) {
 		}
 	}, "targetJGenes")
 
-	// reference sequences
+	// reference sequences, every region, as for the target
 	bundleBuilder.addMulti({
 		axes: [{ anchor: "reference", idx: 1 }],
-		name: "pl7.app/vdj/sequence",
-		domain: {
-			"pl7.app/alphabet": args.sequenceType,
-			"pl7.app/vdj/feature": args.feature
-		}
+		name: "pl7.app/vdj/sequence"
 	}, "refSequences")
 
 	// reference V genes
@@ -137,8 +131,26 @@ wf.body(func(args) {
 	// The model keeps Run off for a pair it can tell cannot be matched; a block set up without
 	// its UI is stopped here, with the same reasons, before anything runs.
 	regionName := args.feature + " " + (args.sequenceType == "nucleotide" ? "nucleotide" : "amino acid")
-	chainsOf := func(side, seqKey, vKey, jKey) {
-		seqs := columns.getColumns(seqKey)
+	targetAllSeqs := columns.getColumns("targetSequences")
+	refAllSeqs := columns.getColumns("refSequences")
+	specsOf := func(cols) {
+		res := []
+		for c in cols {
+			res = append(res, c.spec)
+		}
+		return res
+	}
+	match := borders.regionMatch(
+		borders.sideBorders(specsOf(targetAllSeqs)),
+		borders.sideBorders(specsOf(refAllSeqs)),
+		args.feature,
+		args.sequenceType)
+	if is_undefined(match) {
+		ll.panic("The datasets draw the borders of %s differently, and the block cannot even them out: pick another matching region.", regionName)
+	}
+
+	chainsOf := func(side, allSeqs, region, vKey, jKey) {
+		seqs := borders.regionColumns(allSeqs, region.feature, args.sequenceType)
 		if len(seqs) == 0 {
 			ll.panic("The %s dataset has no %s sequence: pick a matching region both datasets have.", side, regionName)
 		}
@@ -156,8 +168,8 @@ wf.body(func(args) {
 		}
 		return res.chains
 	}
-	targetChains := chainsOf("target", "targetSequences", "targetVGenes", "targetJGenes")
-	refChains := chainsOf("reference", "refSequences", "refVGenes", "refJGenes")
+	targetChains := chainsOf("target", targetAllSeqs, match.target, "targetVGenes", "targetJGenes")
+	refChains := chainsOf("reference", refAllSeqs, match.reference, "refVGenes", "refJGenes")
 
 	// One table per side: sequence_i with the vGene_i and jGene_i of the same chain.
 	chainTsv := func(sideChains, filterColumn, axisSpec) {
@@ -219,6 +231,16 @@ wf.body(func(args) {
 		arg("--stats").arg("stats.tsv")
 	if !args.useGeneMatching {
 		pythonBuilder = pythonBuilder.arg("--no-gene-matching")
+	}
+	// Each side's sequences are cut where the border rules say, before comparing.
+	trimArg := func(trim) {
+		return string(trim[0]) + "," + string(trim[1])
+	}
+	if match.target.trim[0] != 0 || match.target.trim[1] != 0 {
+		pythonBuilder = pythonBuilder.arg("--target-trim").arg(trimArg(match.target.trim))
+	}
+	if match.reference.trim[0] != 0 || match.reference.trim[1] != 0 {
+		pythonBuilder = pythonBuilder.arg("--reference-trim").arg(trimArg(match.reference.trim))
 	}
 	python := pythonBuilder.
 		saveFile("toReference.tsv").

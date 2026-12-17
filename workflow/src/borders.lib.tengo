@@ -1,0 +1,126 @@
+// Region border rules: which column each side is matched on, and how much of each sequence to cut
+// first. A copy of `regionMatch` in model/src/features.ts, which offers only the regions these
+// rules can match; both copies are tested on the cases of borders.test.tengo.
+
+slices := import("@platforma-sdk/workflow-tengo:slices")
+
+VDJ_REGION := "VDJRegion"
+VDJ_REGION_IN_FRAME := "VDJRegionInFrame"
+
+NO_TRIM := [0, 0]
+
+AS_IS := { nucleotide: {}, aminoacid: {} }
+
+// A numbered side (IMGT) against a MiXCR side; see NUMBERED_VS_MIXCR in the model for why. A
+// region missing here is not matched. To match FR3 and FR4, add the rows the model lists.
+NUMBERED_VS_MIXCR := {
+	CDR3: { nucleotide: { mixcrTrim: [3, 3] }, aminoacid: { mixcrTrim: [1, 1] } },
+	FR1: AS_IS,
+	CDR1: AS_IS,
+	FR2: AS_IS,
+	CDR2: AS_IS,
+	VDJRegion: {
+		nucleotide: { mixcrTrim: [0, 1], germlineJEnd: true },
+		aminoacid: { mixcrFeature: VDJ_REGION_IN_FRAME, germlineJEnd: true }
+	}
+}
+
+// The schemes a row holds under; IMGT alone when not listed.
+SCHEMES_OF := {
+	VDJRegion: ["imgt", "kabat", "chothia"]
+}
+
+// The scheme a sequence column's borders were drawn by, or undefined.
+schemaOf := func(spec) {
+	annotations := is_undefined(spec.annotations) ? {} : spec.annotations
+	domain := is_undefined(spec.domain) ? {} : spec.domain
+	schema := annotations["pl7.app/vdj/numberingSchema"]
+	return is_undefined(schema) ? domain["pl7.app/vdj/numberingSchema"] : schema
+}
+
+/**
+ * The border facts of a side, from the specs of its sequence columns:
+ * `{ numberingSchema, inFrame }`, as `sideBorders` in the model.
+ */
+sideBorders := func(specs) {
+	numberingSchema := undefined
+	inFrame := false
+	for spec in specs {
+		schema := schemaOf(spec)
+		if is_undefined(numberingSchema) && !is_undefined(schema) {
+			numberingSchema = schema
+		}
+		domain := is_undefined(spec.domain) ? {} : spec.domain
+		if domain["pl7.app/alphabet"] == "aminoacid" && domain["pl7.app/vdj/feature"] == VDJ_REGION_IN_FRAME {
+			inFrame = true
+		}
+	}
+	return { numberingSchema: numberingSchema, inFrame: inFrame }
+}
+
+/**
+ * How the sides are matched on a region: `{ target: { feature, trim }, reference: { feature, trim } }`,
+ * or undefined when their borders of it differ in a way the block cannot even out.
+ */
+regionMatch := func(target, reference, feature, alphabet) {
+	asIs := { feature: feature, trim: NO_TRIM }
+	targetSchema := target.numberingSchema
+	referenceSchema := reference.numberingSchema
+
+	if is_undefined(targetSchema) && is_undefined(referenceSchema) {
+		return { target: asIs, reference: asIs }
+	}
+	if !is_undefined(targetSchema) && !is_undefined(referenceSchema) {
+		if targetSchema == referenceSchema || feature == VDJ_REGION {
+			return { target: asIs, reference: asIs }
+		}
+		return undefined
+	}
+
+	schema := is_undefined(targetSchema) ? referenceSchema : targetSchema
+	mixcr := is_undefined(targetSchema) ? target : reference
+	rules := NUMBERED_VS_MIXCR[feature]
+	rule := is_undefined(rules) ? undefined : rules[alphabet]
+	if is_undefined(rule) {
+		return undefined
+	}
+	schemes := SCHEMES_OF[feature]
+	if !slices.hasElement(is_undefined(schemes) ? ["imgt"] : schemes, schema) {
+		return undefined
+	}
+	if rule.germlineJEnd == true && !mixcr.inFrame {
+		return undefined
+	}
+
+	numberedSide := { feature: feature, trim: is_undefined(rule.numberedTrim) ? NO_TRIM : rule.numberedTrim }
+	mixcrSide := {
+		feature: is_undefined(rule.mixcrFeature) ? feature : rule.mixcrFeature,
+		trim: is_undefined(rule.mixcrTrim) ? NO_TRIM : rule.mixcrTrim
+	}
+	if is_undefined(targetSchema) {
+		return { target: mixcrSide, reference: numberedSide }
+	}
+	return { target: numberedSide, reference: mixcrSide }
+}
+
+/**
+ * A side's columns of one region in one alphabet. A numbered side also exports sub-regions of a
+ * reference under region names, with no scheme: there only columns with a scheme count, and the
+ * whole domain, which never carries one (as `featuresOf` in the model).
+ */
+regionColumns := func(columns, feature, alphabet) {
+	numbered := !is_undefined(sideBorders(slices.map(columns, func(c) { return c.spec })).numberingSchema)
+	return slices.filter(columns, func(c) {
+		domain := is_undefined(c.spec.domain) ? {} : c.spec.domain
+		if domain["pl7.app/vdj/feature"] != feature || domain["pl7.app/alphabet"] != alphabet {
+			return false
+		}
+		return !numbered || feature == VDJ_REGION || !is_undefined(schemaOf(c.spec))
+	})
+}
+
+export {
+	sideBorders: sideBorders,
+	regionMatch: regionMatch,
+	regionColumns: regionColumns
+}

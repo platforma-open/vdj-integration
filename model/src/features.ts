@@ -32,10 +32,83 @@ export function sequenceColumnFacts(spec: PColumnSpec): SequenceColumnFacts | un
   };
 }
 
+/** What the border rules need to know about one side. */
+export type SideBorders = {
+  /** The scheme that numbered the side's regions; undefined for a side that numbers none
+   *  (a MiXCR side). */
+  numberingSchema?: string;
+  /**
+   * The side has an amino-acid `VDJRegionInFrame` column. Of the MiXCR producers only
+   * mixcr-clonotyping exports one, always alongside its `VDJRegion`, and its regions end where the
+   * germline J ends. mixcr-amplicon-alignment ends them where the user's reference ends.
+   */
+  inFrame: boolean;
+};
+
+/** The region one side is matched on: its column's feature and how many characters to cut from
+ *  the start and from the end of each sequence. */
+export type SideRegion = { feature: string; trim: readonly [number, number] };
+
+export type RegionMatch = { target: SideRegion; reference: SideRegion };
+
+/** The border facts of a side, from its sequence columns. */
+export function sideBorders(columns: readonly SequenceColumnFacts[]): SideBorders {
+  const numberingSchema = columns.find((c) => c.numberingSchema !== undefined)?.numberingSchema;
+  return {
+    ...(numberingSchema !== undefined && { numberingSchema }),
+    inFrame: columns.some((c) => c.alphabet === "aminoacid" && c.feature === VDJ_REGION_IN_FRAME),
+  };
+}
+
 /**
- * The regions both datasets have in one alphabet, as the region list shows them: observed
- * regions first, then by `PRIORITY`, then by name. A region imputed on either side is marked and
- * goes after the observed ones; the UI never picks it by itself.
+ * How the two sides are matched on a region of the list, or undefined when their borders of it
+ * differ in a way the block cannot even out. The workflow holds a copy of these rules
+ * (`workflow/src/borders.lib.tengo`); both are tested on the cases of
+ * `workflow/src/borders.test.tengo`.
+ *
+ * Sides that number nothing match by name, as they always did. Two numbered sides match by name
+ * under one scheme, and on the whole domain alone under two. A numbered side against a MiXCR side
+ * follows `NUMBERED_VS_MIXCR`.
+ */
+export function regionMatch(
+  target: SideBorders,
+  reference: SideBorders,
+  feature: string,
+  alphabet: Alphabet,
+): RegionMatch | undefined {
+  const asIs: SideRegion = { feature, trim: NO_TRIM };
+  const targetSchema = target.numberingSchema;
+  const referenceSchema = reference.numberingSchema;
+
+  if (targetSchema === undefined && referenceSchema === undefined)
+    return { target: asIs, reference: asIs };
+  if (targetSchema !== undefined && referenceSchema !== undefined)
+    return targetSchema === referenceSchema || feature === VDJ_REGION
+      ? { target: asIs, reference: asIs }
+      : undefined;
+
+  const schema = targetSchema ?? referenceSchema;
+  const mixcr = targetSchema === undefined ? target : reference;
+  const rule = NUMBERED_VS_MIXCR[feature]?.[alphabet];
+  if (rule === undefined || schema === undefined) return undefined;
+  if (!(SCHEMES_OF[feature] ?? ["imgt"]).includes(schema)) return undefined;
+  if (rule.germlineJEnd && !mixcr.inFrame) return undefined;
+
+  const numberedSide: SideRegion = { feature, trim: rule.numberedTrim ?? NO_TRIM };
+  const mixcrSide: SideRegion = {
+    feature: rule.mixcrFeature ?? feature,
+    trim: rule.mixcrTrim ?? NO_TRIM,
+  };
+  return targetSchema === undefined
+    ? { target: mixcrSide, reference: numberedSide }
+    : { target: numberedSide, reference: mixcrSide };
+}
+
+/**
+ * The regions the two datasets can be matched on in one alphabet, as the region list shows them:
+ * observed regions first, then by `PRIORITY`, then by name. A region is listed under the name it
+ * has on a numbered side; `regionMatch` says which column each side then gives. A region imputed
+ * on either side is marked and goes after the observed ones; the UI never picks it by itself.
  */
 export function sharedFeatures(
   target: readonly SequenceColumnFacts[],
@@ -44,13 +117,16 @@ export function sharedFeatures(
 ): FeatureOption[] {
   const targetFeatures = featuresOf(target, alphabet);
   const referenceFeatures = featuresOf(reference, alphabet);
+  const targetBorders = sideBorders(target);
+  const referenceBorders = sideBorders(reference);
 
   const shared: FeatureOption[] = [];
-  for (const [feature, targetImputed] of targetFeatures) {
-    const referenceImputed = referenceFeatures.get(feature);
-    if (referenceImputed === undefined) continue;
-    // Region border rules go here: a numbered side and a MiXCR side cut some regions at
-    // different points, so such a pair hides or trims those regions.
+  for (const feature of new Set([...targetFeatures.keys(), ...referenceFeatures.keys()])) {
+    const match = regionMatch(targetBorders, referenceBorders, feature, alphabet);
+    if (match === undefined) continue;
+    const targetImputed = targetFeatures.get(match.target.feature);
+    const referenceImputed = referenceFeatures.get(match.reference.feature);
+    if (targetImputed === undefined || referenceImputed === undefined) continue;
     const imputed = targetImputed || referenceImputed;
     shared.push({ label: imputed ? `${feature} (imputed)` : feature, value: feature, imputed });
   }
@@ -66,6 +142,57 @@ export function sharedFeatures(
 // Internals
 
 const VDJ_REGION = "VDJRegion";
+const VDJ_REGION_IN_FRAME = "VDJRegionInFrame";
+
+const NO_TRIM: readonly [number, number] = [0, 0];
+
+/** How a region of a numbered side meets the same region of a MiXCR side. Trims are characters
+ *  cut from the start and from the end of each sequence of that side. */
+type BorderRule = {
+  numberedTrim?: readonly [number, number];
+  mixcrTrim?: readonly [number, number];
+  /** The MiXCR side's name of the region, when it differs. */
+  mixcrFeature?: string;
+  /** The rule holds only where the MiXCR side's region ends at the germline J end (`inFrame`). */
+  germlineJEnd?: boolean;
+};
+
+const AS_IS = { nucleotide: {}, aminoacid: {} };
+
+/**
+ * A numbered side (IMGT) against a MiXCR side, checked on synthetic plate clones against both
+ * MiXCR producers. A region missing here is not offered. MiXCR's CDR3 runs from the conserved
+ * Cys to the Trp/Phe inclusive, one codon wider on each end than IMGT's; its nucleotide whole
+ * domain takes one more base at the 3' end, the first of the split codon.
+ *
+ * FR3 and FR4 even out by a fixed cut against mixcr-clonotyping too, but stay hidden: matching
+ * on them tells little. To offer them, add these rows:
+ *   FR3: { nucleotide: { numberedTrim: [0, 3] }, aminoacid: { numberedTrim: [0, 1] } },
+ *   FR4: {
+ *     nucleotide: { numberedTrim: [3, 0], mixcrTrim: [0, 1], germlineJEnd: true },
+ *     aminoacid: { numberedTrim: [1, 0], mixcrFeature: "FR4InFrame", germlineJEnd: true },
+ *   },
+ */
+const NUMBERED_VS_MIXCR: Record<string, Partial<Record<Alphabet, BorderRule>>> = {
+  CDR3: { nucleotide: { mixcrTrim: [3, 3] }, aminoacid: { mixcrTrim: [1, 1] } },
+  FR1: AS_IS,
+  CDR1: AS_IS,
+  FR2: AS_IS,
+  CDR2: AS_IS,
+  VDJRegion: {
+    nucleotide: { mixcrTrim: [0, 1], germlineJEnd: true },
+    aminoacid: { mixcrFeature: VDJ_REGION_IN_FRAME, germlineJEnd: true },
+  },
+};
+
+/**
+ * The schemes a row of `NUMBERED_VS_MIXCR` holds under; IMGT alone when not listed. Kabat and
+ * Chothia move every border inside the domain, but not the domain itself: it is every numbered
+ * position, which is 1-113 (heavy) and 1-107 (light) under both.
+ */
+const SCHEMES_OF: Record<string, readonly string[]> = {
+  VDJRegion: ["imgt", "kabat", "chothia"],
+};
 
 const PRIORITY: Record<string, number> = { VDJRegion: 0, VDJRegionInFrame: 1, CDR3: 2 };
 

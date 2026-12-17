@@ -163,6 +163,7 @@ const tableSettings = usePlDataTableSettingsV2({
       }}
       ({{ app.model.outputs.matchStats.reference.pct }}%) matched
     </div>
+    }}</PlAlert>
     <PlAgDataTableV2
       v-model="app.model.data.tableState"
       :settings="tableSettings"
@@ -218,8 +219,11 @@ const tableSettings = usePlDataTableSettingsV2({
           Rows match when this region's sequence is identical in both datasets; the rest of the
           molecule is not compared, so a match is not proof of the same molecule outside it.
           VDJRegion is most precise; CDR3 yields more matches at lower specificity. Only regions
-          both datasets have appear here; a region filled in from the germline is marked "(imputed)"
-          and is never picked automatically.
+          both datasets have appear here. Against a clone set numbered by a scheme, such as Clone
+          Annotation's, only regions whose borders the block can even out appear: CDR3 drops MiXCR's
+          extra codon at each end, and the whole domain is offered against MiXCR Clonotyping only. A
+          region filled in from the germline is marked "(imputed)" and is never picked
+          automatically.
         </template>
       </PlDropdown>
       <PlAlert v-if="issues?.region" type="warn">{{ issues.region }}</PlAlert>
