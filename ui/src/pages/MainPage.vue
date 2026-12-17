@@ -3,11 +3,14 @@ import strings from "@milaboratories/strings";
 import {
   datasetPairKey,
   defaultSubtitle,
+  pairFactsOf,
+  pairIssues,
 } from "@platforma-open/milaboratories.vdj-integration.model";
 import type { DatasetSelection, PlRef } from "@platforma-sdk/model";
 import { createDatasetSelection, createPrimaryRef } from "@platforma-sdk/model";
 import {
   PlAccordionSection,
+  PlAlert,
   PlAgDataTableV2,
   PlBlockPage,
   PlBtnGhost,
@@ -96,7 +99,18 @@ watch(
   { immediate: true },
 );
 
-// Auto-detect sequence type: prefer nucleotide when available. Only after the user picks
+// Why the picked pair cannot be matched with the current settings, from the live options: the
+// same reasons keep Run off (the model's argsIssues, from the copy in data). Nothing while the
+// options are computed.
+const issues = computed(() => {
+  const byType = currentOptionsByType.value;
+  if (byType === undefined) return undefined;
+  const { sequenceType, feature, useGeneMatching } = app.model.data;
+  return pairIssues(pairFactsOf(byType), { sequenceType, feature, useGeneMatching });
+});
+
+// Auto-detect sequence type: prefer nucleotide, else amino acid when only it has shared regions.
+// Only after the user picks
 // a new target or reference, once the options for that pair arrive, so reopening the block
 // or applying a template keeps the stored choice.
 const detectSequenceTypeFor = ref<string | undefined>();
@@ -107,9 +121,8 @@ watch([detectSequenceTypeFor, () => JSON.stringify(currentOptionsByType.value ??
   const byType = currentOptionsByType.value;
   if (byType === undefined || byType.forDatasets !== detectSequenceTypeFor.value) return;
   if (byType.nucleotide === undefined) return;
-  if (byType.nucleotide.length > 0) {
-    app.model.data.sequenceType = "nucleotide";
-  }
+  if (byType.nucleotide.length > 0) app.model.data.sequenceType = "nucleotide";
+  else if (byType.aminoacid.length > 0) app.model.data.sequenceType = "aminoacid";
   detectSequenceTypeFor.value = undefined;
 });
 
@@ -166,8 +179,8 @@ const tableSettings = usePlDataTableSettingsV2({
         required
       >
         <template #tooltip>
-          The repertoire whose clonotypes you want to enrich with extra information — usually a deep
-          bulk dataset.
+          The dataset whose rows you want to enrich with extra information: a deep bulk repertoire,
+          or a clone set from plates (Clone Annotation) to find its clones in a repertoire.
         </template>
       </PlDatasetSelector>
       <PlDatasetSelector
@@ -178,8 +191,9 @@ const tableSettings = usePlDataTableSettingsV2({
         required
       >
         <template #tooltip>
-          Provides clonotype properties (paired chains, liabilities, clusters) that get carried onto
-          matched target clonotypes — usually a single-cell dataset.
+          Provides properties (paired chains, liabilities, clusters, plate measurements) that get
+          carried onto matched target rows: usually a single-cell repertoire or a clone set from
+          plates.
         </template>
       </PlDatasetSelector>
       <PlBtnGroup
@@ -201,10 +215,14 @@ const tableSettings = usePlDataTableSettingsV2({
         :disabled="!app.model.data.targetRef || !app.model.data.referenceRef"
       >
         <template #tooltip>
-          VDJRegion is most precise; CDR3 yields more matches at slightly lower specificity. Only
-          regions present in both datasets appear here.
+          Rows match when this region's sequence is identical in both datasets; the rest of the
+          molecule is not compared, so a match is not proof of the same molecule outside it.
+          VDJRegion is most precise; CDR3 yields more matches at lower specificity. Only regions
+          both datasets have appear here; a region filled in from the germline is marked "(imputed)"
+          and is never picked automatically.
         </template>
       </PlDropdown>
+      <PlAlert v-if="issues?.region" type="warn">{{ issues.region }}</PlAlert>
       <PlCheckbox v-model="app.model.data.useGeneMatching">
         Require matching V and J genes
         <PlTooltip class="info" position="top">
@@ -215,6 +233,9 @@ const tableSettings = usePlDataTableSettingsV2({
           </template>
         </PlTooltip>
       </PlCheckbox>
+      <PlAlert v-for="message in issues?.genes ?? []" :key="message" type="warn">
+        {{ message }}
+      </PlAlert>
       <PlAccordionSection label="Advanced Settings">
         <PlSectionSeparator>Resource Allocation</PlSectionSeparator>
         <PlNumberField
