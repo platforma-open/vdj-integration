@@ -1,6 +1,7 @@
 import type { ArgsIssue, PlRef } from "@platforma-sdk/model";
 import { datasetPairKey } from "./datasets";
 import type { Alphabet, FeatureOption } from "./features";
+import { identityIssue } from "./fuzzy";
 
 /**
  * What the result pool says about a picked target + reference pair, as far as the Run gate needs
@@ -79,11 +80,20 @@ export function argsIssuesOf({
   args,
   data,
 }: {
-  args: MatchSettings & { targetRef?: PlRef; referenceRef?: PlRef };
+  args: MatchSettings & {
+    targetRef?: PlRef;
+    referenceRef?: PlRef;
+    matchingMode?: string;
+    identity?: number;
+  };
   data: { pairFacts?: PairFacts };
 }): ArgsIssue[] {
   const issues: ArgsIssue[] = [];
   const error = (message: string) => issues.push({ severity: "error", message });
+
+  const identity = args.matchingMode === "fuzzy" ? args.identity : undefined;
+  const thresholdIssue = identity === undefined ? undefined : identityIssue(identity);
+  if (thresholdIssue !== undefined) error(thresholdIssue);
 
   if (args.targetRef === undefined) error("Select the target dataset.");
   if (args.referenceRef === undefined) error("Select the reference dataset.");

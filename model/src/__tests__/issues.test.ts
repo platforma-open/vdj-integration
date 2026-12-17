@@ -71,7 +71,12 @@ describe("pairIssues", () => {
 
 describe("argsIssuesOf", () => {
   const args = (
-    more: Partial<MatchSettings> & { targetRef?: PlRef; referenceRef?: PlRef } = {},
+    more: Partial<MatchSettings> & {
+      targetRef?: PlRef;
+      referenceRef?: PlRef;
+      matchingMode?: string;
+      identity?: number;
+    } = {},
   ) => ({
     targetRef: target,
     referenceRef: reference,
@@ -81,6 +86,17 @@ describe("argsIssuesOf", () => {
 
   test("lets a complete block run", () => {
     expect(messages({ args: args(), data: { pairFacts: facts() } })).toEqual([]);
+  });
+
+  test("keeps Run off for an identity outside the range of a search for close matches", () => {
+    const refused = "The identity of close matches must be between 0.8 and 1.";
+    const pairFacts = facts();
+    expect(
+      messages({ args: args({ matchingMode: "fuzzy", identity: 0.5 }), data: { pairFacts } }),
+    ).toEqual([refused]);
+    expect(
+      messages({ args: args({ matchingMode: "fuzzy", identity: 0.9 }), data: { pairFacts } }),
+    ).toEqual([]);
   });
 
   test("asks for each missing dataset and the region", () => {

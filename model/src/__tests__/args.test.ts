@@ -60,6 +60,7 @@ describe("argsOf", () => {
       "amino acid, genes off",
       data({ ...complete, sequenceType: "aminoacid", useGeneMatching: false }),
     ],
+    ["exact mode set", data({ ...complete, matchingMode: "exact", identityThreshold: 0.9 })],
     [
       "with the UI's own fields",
       data({ ...complete, subtitleLabel: "a ↔ b", customBlockLabel: "mine", pairFacts: undefined }),
@@ -91,5 +92,20 @@ describe("argsOf", () => {
     expect(JSON.stringify(argsOf(data({ ...complete, pairFacts: facts })))).toBe(
       JSON.stringify(argsOf(data(complete))),
     );
+  });
+
+  test("adds the mode and the identity only when close matches are searched for", () => {
+    expect(argsOf(data({ ...complete, matchingMode: "fuzzy" }))).toMatchObject({
+      matchingMode: "fuzzy",
+      identity: 0.95,
+    });
+    expect(
+      argsOf(data({ ...complete, feature: "VDJRegion", matchingMode: "fuzzy" })).identity,
+    ).toBe(0.99);
+    expect(
+      argsOf(data({ ...complete, matchingMode: "fuzzy", identityThreshold: 0.9 })).identity,
+    ).toBe(0.9);
+    // No region yet: no default either; the Run gate asks for the region.
+    expect(argsOf(data({ matchingMode: "fuzzy" })).identity).toBeUndefined();
   });
 });

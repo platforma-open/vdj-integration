@@ -1,4 +1,5 @@
 import { filterIdOf } from "./datasets";
+import { defaultIdentity } from "./fuzzy";
 import type { BlockArgs, BlockData } from "./index";
 
 /**
@@ -20,5 +21,12 @@ export function argsOf(data: BlockData): BlockArgs {
     useGeneMatching: data.useGeneMatching,
     mem: data.mem,
     cpu: data.cpu,
+    // Only a search for close matches adds keys, so exact args stay the same bytes.
+    ...(data.matchingMode === "fuzzy" && {
+      matchingMode: "fuzzy",
+      identity:
+        data.identityThreshold ??
+        (data.feature === undefined ? undefined : defaultIdentity(data.feature)),
+    }),
   };
 }

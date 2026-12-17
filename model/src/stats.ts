@@ -1,5 +1,18 @@
 /** One side's line of the matching step's statistics. */
-export type SideStats = { matched: number; total: number; pct: string };
+export type SideStats = {
+  matched: number;
+  total: number;
+  pct: string;
+  /** Of the matched, those whose best match is identical. Absent from exact runs that cut no
+   *  sequence. */
+  exact?: number;
+  /** The shortest and the longest sequence compared, after the cut; absent as `exact` is, and
+   *  when the side had nothing to compare. */
+  minLen?: number;
+  maxLen?: number;
+  /** Sequences the search for close matches skipped, by reason; absent without a search. */
+  skipped?: { empty: number; letters: number; genes: number };
+};
 
 /** The matching step's statistics, as the Settings summary shows them. */
 export type MatchStats = {
@@ -31,9 +44,31 @@ export function parseMatchStats(raw: string): MatchStats | undefined {
   const sideStats = (name: string): SideStats | undefined => {
     const cells = rows.get(name);
     if (cells === undefined) return undefined;
+    // A count the file has for this side, or undefined when it has none.
+    const count = (columnName: string): number | undefined => {
+      const at = column(columnName);
+      const value = at < 0 ? NaN : parseInt(cells[at], 10);
+      return Number.isNaN(value) ? undefined : value;
+    };
     const m = parseInt(cells[matched], 10);
     const t = parseInt(cells[total], 10);
-    return { matched: m, total: t, pct: t > 0 ? ((m / t) * 100).toFixed(1) : "0.0" };
+    const exact = count("exact");
+    const minLen = count("minLen");
+    const maxLen = count("maxLen");
+    const empty = count("skippedEmpty");
+    const letters = count("skippedLetters");
+    const genes = count("skippedGenes");
+    return {
+      matched: m,
+      total: t,
+      pct: t > 0 ? ((m / t) * 100).toFixed(1) : "0.0",
+      ...(exact !== undefined && { exact }),
+      ...(minLen !== undefined && { minLen }),
+      ...(maxLen !== undefined && { maxLen }),
+      ...(empty !== undefined &&
+        letters !== undefined &&
+        genes !== undefined && { skipped: { empty, letters, genes } }),
+    };
   };
   const target = sideStats("target");
   const reference = sideStats("reference");

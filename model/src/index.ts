@@ -1,3 +1,4 @@
+import type { MatchingMode } from "@platforma-open/milaboratories.vdj-integration.kind";
 import { kind } from "@platforma-open/milaboratories.vdj-integration.kind";
 import type {
   DatasetOption,
@@ -25,7 +26,8 @@ import { parseMatchStats } from "./stats";
 export { datasetPairKey } from "./datasets";
 export type { PairFacts, PairIssues } from "./issues";
 export { pairFactsOf, pairIssues } from "./issues";
-export type { MatchStats } from "./stats";
+export type { MatchStats, SideStats } from "./stats";
+export { defaultIdentity, substitutionBudget, typicalLength } from "./fuzzy";
 export { geneNamesWarning } from "./stats";
 
 export type BlockData = {
@@ -44,6 +46,10 @@ export type BlockData = {
   sequenceType: "nucleotide" | "aminoacid";
   feature?: string;
   useGeneMatching: boolean;
+  /** Absent means exact: blocks saved before close matches had no mode. */
+  matchingMode?: MatchingMode;
+  /** The identity close matches need; absent means the region's default. */
+  identityThreshold?: number;
   mem?: number;
   cpu?: number;
   tableState: PlDataTableStateV2;
@@ -74,6 +80,10 @@ export type BlockArgs = {
   useGeneMatching: boolean;
   mem?: number;
   cpu?: number;
+  /** Present only when close matches are searched for, so exact args are as they always were. */
+  matchingMode?: "fuzzy";
+  /** The identity close matches need: the user's threshold, else the region's default. */
+  identity?: number;
 };
 
 const datasetOptionConfig = {
@@ -177,6 +187,8 @@ export const blockDataModel = new DataModelBuilder({ kind })
     sequenceType: params?.sequenceType ?? "aminoacid",
     feature: params?.feature,
     useGeneMatching: params?.useGeneMatching ?? true,
+    matchingMode: params?.matchingMode,
+    identityThreshold: params?.identityThreshold,
     mem: params?.mem,
     cpu: params?.cpu,
     tableState: createPlDataTableStateV2(),
@@ -192,6 +204,8 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
     sequenceType: data.sequenceType,
     feature: data.feature,
     useGeneMatching: data.useGeneMatching,
+    matchingMode: data.matchingMode,
+    identityThreshold: data.identityThreshold,
     customBlockLabel: data.customBlockLabel,
     mem: data.mem,
     cpu: data.cpu,

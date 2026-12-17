@@ -16,13 +16,35 @@ describe("parseMatchStats", () => {
   test("reads the shared gene names and skips columns it does not know", () => {
     const stats = parseMatchStats(
       tsv(
-        "side\tmatched\ttotal\texact\tdropped\tsharedVGenes\tsharedJGenes",
-        "target\t0\t5\t0\t1\t0\t3",
-        "reference\t0\t7\t0\t0\t0\t3",
+        "side\tmatched\ttotal\texact\tdropped\tnewColumn\tsharedVGenes\tsharedJGenes",
+        "target\t0\t5\t0\t1\tx\t0\t3",
+        "reference\t0\t7\t0\t0\tx\t0\t3",
       ),
     );
-    expect(stats?.target).toEqual({ matched: 0, total: 5, pct: "0.0" });
+    expect(stats?.target).toEqual({ matched: 0, total: 5, pct: "0.0", exact: 0 });
     expect(stats?.sharedGenes).toEqual({ v: 0, j: 3 });
+  });
+
+  test("reads what a search for close matches adds", () => {
+    const stats = parseMatchStats(
+      tsv(
+        "side\tmatched\ttotal\texact\tdropped\tminLen\tmaxLen\tskippedEmpty\tskippedLetters\tskippedGenes\tsharedVGenes\tsharedJGenes",
+        "target\t4\t5\t3\t0\t36\t45\t0\t1\t2\t3\t3",
+        "reference\t4\t9\t3\t1\t\t\t5\t0\t0\t3\t3",
+      ),
+    );
+    expect(stats?.target).toEqual({
+      matched: 4,
+      total: 5,
+      pct: "80.0",
+      exact: 3,
+      minLen: 36,
+      maxLen: 45,
+      skipped: { empty: 0, letters: 1, genes: 2 },
+    });
+    // A side with nothing to compare has no lengths.
+    expect(stats?.reference.minLen).toBeUndefined();
+    expect(stats?.reference.skipped).toEqual({ empty: 5, letters: 0, genes: 0 });
   });
 
   test("gives nothing for a file without its columns or sides", () => {

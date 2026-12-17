@@ -383,6 +383,9 @@ importers:
       '@milaboratories/strings':
         specifier: 'catalog:'
         version: 0.1.2
+      '@platforma-open/milaboratories.vdj-integration.kind':
+        specifier: workspace:*
+        version: link:../kind
       '@platforma-open/milaboratories.vdj-integration.model':
         specifier: workspace:*
         version: link:../model
