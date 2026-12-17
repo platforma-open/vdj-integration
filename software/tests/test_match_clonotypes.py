@@ -410,6 +410,25 @@ def test_one_identical_chain_gives_a_pair_no_differences_whatever_the_other_chai
     )
 
 
+def test_two_chains_as_close_keep_the_identity_of_the_longer(tmp_path, monkeypatch):
+    """Both chains of a pair are found with one difference: the longer chain, of the higher
+    identity, gives the confidence, whichever row the pairs file lists first."""
+    pairs = write_pairs(tmp_path / "pairs.tsv", [("t1", "r1", 1, 10), ("t1", "r1", 1, 20)])
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAA")],
+        reference=[chain("r1", "CCCC")],
+        target_abundance=abundance(("s1", "t1", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+        extra=["--pairs", pairs],
+    )
+    assert out["targetMatchCount"] == tsv(
+        "clonotypeKey\tmatchCount\tconfidence\teditDistance",
+        "t1\t1\t0.95\t1",
+    )
+
+
 def test_pairs_without_any_match_still_write_every_column(tmp_path, monkeypatch):
     out = run(
         tmp_path,
