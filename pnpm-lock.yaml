@@ -377,6 +377,9 @@ importers:
 
   ui:
     dependencies:
+      '@milaboratories/helpers':
+        specifier: 'catalog:'
+        version: 1.15.0
       '@milaboratories/strings':
         specifier: 'catalog:'
         version: 0.1.2

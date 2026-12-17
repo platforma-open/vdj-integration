@@ -1,4 +1,9 @@
-import { platforma } from "@platforma-open/milaboratories.vdj-integration.model";
+import { isJsonEqual } from "@milaboratories/helpers";
+import {
+  datasetPairKey,
+  pairFactsOf,
+  platforma,
+} from "@platforma-open/milaboratories.vdj-integration.model";
 import { plRefsEqual } from "@platforma-sdk/model";
 import { defineAppV3 } from "@platforma-sdk/ui-vue";
 import { computed, watch } from "vue";
@@ -8,6 +13,7 @@ export const sdkPlugin = defineAppV3(platforma, (app) => {
   app.model.data.customBlockLabel ??= "";
 
   syncSubtitleLabel(app.model);
+  syncPairFacts(app.model);
 
   return {
     progress: () => false,
@@ -58,6 +64,37 @@ function syncSubtitleLabel(model: AppModel) {
     (label) => {
       if (label !== undefined && label !== model.data.subtitleLabel)
         model.data.subtitleLabel = label;
+    },
+    { immediate: true },
+  );
+}
+
+/**
+ * Keep `data.pairFacts` in step with what the result pool says about the picked pair: `argsIssues`
+ * reads only data, and keeps Run off when the pair cannot be matched.
+ *
+ * A copy taken when the user picks a dataset would not do: the pair's region options arrive after
+ * the pick. Written only for the picked pair and only on a change, so every client writes the same
+ * value once. The facts never reach args, and nothing they are computed from reads them back.
+ */
+function syncPairFacts(model: AppModel) {
+  // undefined while nothing is picked, or the options still describe a previous pair.
+  const facts = computed(() => {
+    const { targetRef, referenceRef } = model.data;
+    const options = model.outputs.featureOptionsByType;
+    if (!targetRef || !referenceRef || options === undefined) return undefined;
+    if (options.forDatasets !== datasetPairKey(targetRef, referenceRef)) return undefined;
+    return pairFactsOf(options);
+  });
+
+  // Watched by content: the SDK patches outputs in place.
+  watch(
+    () => JSON.stringify(facts.value ?? null),
+    () => {
+      const next = facts.value;
+      if (next === undefined) return;
+      if (model.data.pairFacts !== undefined && isJsonEqual(model.data.pairFacts, next)) return;
+      model.data.pairFacts = next;
     },
     { immediate: true },
   );
