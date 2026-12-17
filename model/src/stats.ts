@@ -123,9 +123,14 @@ export function skippedNotice(stats: MatchStats | undefined): string | undefined
 }
 
 /** After an identical-sequences run that matched nothing: where to look next. A run that
- *  searched for close matches carries its skipped counts; one without them did not search. */
-export function noMatchHint(stats: MatchStats | undefined): string | undefined {
+ *  searched for close matches carries its skipped counts; one without them did not search. Not
+ *  while the gene names warning stands: then close matches would find nothing either. */
+export function noMatchHint(
+  stats: MatchStats | undefined,
+  useGeneMatching: boolean,
+): string | undefined {
   if (stats === undefined || stats.target.skipped !== undefined) return undefined;
+  if (geneNamesWarning(stats, useGeneMatching) !== undefined) return undefined;
   if (stats.target.total === 0 || stats.reference.total === 0 || stats.target.matched > 0)
     return undefined;
   return 'No clonotype has an identical sequence on the other side. To match sequences that differ in a few letters, such as a read with a base-call error, choose "Allow substitutions" under "Sequences match when" in Settings.';

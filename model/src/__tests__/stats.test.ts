@@ -134,15 +134,25 @@ describe("noMatchHint", () => {
   });
 
   test("points to close matches after an identical-sequences run that matched nothing", () => {
-    expect(noMatchHint({ target: side(0, 6), reference: side(0, 5) })).toContain(
+    expect(noMatchHint({ target: side(0, 6), reference: side(0, 5) }, true)).toContain(
       '"Allow substitutions"',
     );
   });
 
   test("stays quiet after a match, after a search, on an empty side and before a run", () => {
-    expect(noMatchHint({ target: side(1, 6), reference: side(1, 5) })).toBeUndefined();
-    expect(noMatchHint({ target: side(0, 6, true), reference: side(0, 5, true) })).toBeUndefined();
-    expect(noMatchHint({ target: side(0, 0), reference: side(0, 5) })).toBeUndefined();
-    expect(noMatchHint(undefined)).toBeUndefined();
+    expect(noMatchHint({ target: side(1, 6), reference: side(1, 5) }, true)).toBeUndefined();
+    expect(
+      noMatchHint({ target: side(0, 6, true), reference: side(0, 5, true) }, true),
+    ).toBeUndefined();
+    expect(noMatchHint({ target: side(0, 0), reference: side(0, 5) }, true)).toBeUndefined();
+    expect(noMatchHint(undefined, true)).toBeUndefined();
+  });
+
+  test("gives way to the gene names warning, under which close matches find nothing either", () => {
+    const noSharedV = { target: side(0, 6), reference: side(0, 5), sharedGenes: { v: 0, j: 3 } };
+    expect(geneNamesWarning(noSharedV, true)).toBeDefined();
+    expect(noMatchHint(noSharedV, true)).toBeUndefined();
+    // With genes not required the warning is gone, and so is the reason to hold the hint back.
+    expect(noMatchHint(noSharedV, false)).toContain('"Allow substitutions"');
   });
 });

@@ -164,7 +164,9 @@ const identityBudget = computed(() => {
 // After a search for close matches: the sequences it skipped.
 const skipped = computed(() => skippedNotice(app.model.outputs.matchStats));
 // After an identical-sequences run that matched nothing: where to look next.
-const noMatch = computed(() => noMatchHint(app.model.outputs.matchStats));
+const noMatch = computed(() =>
+  noMatchHint(app.model.outputs.matchStats, app.model.data.useGeneMatching),
+);
 
 const sequenceTypeOptions = [
   { label: "Amino acid", value: "aminoacid" },
