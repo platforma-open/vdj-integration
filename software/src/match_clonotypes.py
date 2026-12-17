@@ -231,30 +231,40 @@ def write_match_count(best: pl.DataFrame, own: str, path: str, extended: bool):
     best.rename({own: "clonotypeKey"}).select(columns).sort("clonotypeKey").write_csv(path, separator="\t")
 
 
-def write_stats(path: str, sides: list[dict], extended: bool, skipped: bool):
-    """Per side: clonotypes matched and in total. In the extended output also those whose best
-    match is exact, the sequences dropped by trimming, and the shortest and the longest sequence
-    compared, which the threshold of a search for close matches is applied to. With a search, the
-    sequences it skipped, by reason (see prepare_search.py). Then the number of V and J gene names
-    the sides share, the same on both rows."""
+def write_stats(path: str, sides: list[dict], extended: bool, searched: bool):
+    """Per side: clonotypes matched and in total. In the extended output also the clonotypes whose
+    best match is exact, the chain sequences dropped by trimming (`dropped`), and the shortest and
+    the longest sequence compared (`minLen`, `maxLen`). With a search, the lengths are those of the
+    sequences it searched, which its identity threshold is applied to, and the chain sequences it
+    skipped are counted by reason (`skipped*`, see prepare_search.py). `matched`, `total` and
+    `exact` count clonotypes; `dropped` and `skipped*` count chain sequences, so a clonotype with two
+    chains counts twice there. Then the number of V and J gene names the sides share, the same on
+    both rows."""
     columns = (
         ["side", "matched", "total"]
         + (["exact", "dropped", "minLen", "maxLen"] if extended else [])
-        + ([f"skipped{reason.capitalize()}" for reason in SKIPPED_REASONS] if skipped else [])
+        + ([f"skipped{reason.capitalize()}" for reason in SKIPPED_REASONS] if searched else [])
         + ["sharedVGenes", "sharedJGenes"]
     )
     pl.DataFrame({column: [side[column] for side in sides] for column in columns}).write_csv(path, separator="\t")
 
 
-# The reasons the search step skips a sequence for, as columns of its `--skipped` file.
+# The reasons the preparation step skips a chain sequence for, and the columns of its
+# `--searched` file after `side`: a count per reason, then the lengths of the sequences searched.
 SKIPPED_REASONS = ["empty", "letters", "genes"]
+SEARCHED_COLUMNS = SKIPPED_REASONS + ["minLen", "maxLen"]
 
 
-def read_skipped(path: str) -> dict[str, dict[str, int]]:
-    """The search step's skipped sequences: per side, the count for each reason."""
-    rows = pl.read_csv(path, separator="\t").to_dicts()
+def read_searched(path: str) -> dict[str, dict]:
+    """What the search compared, per side: the chain sequences skipped for each reason, as the
+    statistics name them, and the shortest and the longest sequence searched."""
+    rows = pl.read_csv(path, separator="\t", schema_overrides={c: pl.Int64 for c in SEARCHED_COLUMNS}).to_dicts()
     return {
-        row["side"]: {f"skipped{reason.capitalize()}": row[reason] for reason in SKIPPED_REASONS}
+        row["side"]: {
+            **{f"skipped{reason.capitalize()}": row[reason] for reason in SKIPPED_REASONS},
+            "minLen": row["minLen"],
+            "maxLen": row["maxLen"],
+        }
         for row in rows
     }
 
@@ -274,7 +284,7 @@ def parse_args():
     parser.add_argument("--pairs", help="TSV of close pairs to match on besides the identical sequences")
     parser.add_argument("--target-trim", type=parse_trim, help="S,E: cut S characters from the start and E from the end of target sequences")
     parser.add_argument("--reference-trim", type=parse_trim, help="S,E: as --target-trim, for the reference")
-    parser.add_argument("--skipped", help="TSV of the sequences the search for close matches skipped, per side")
+    parser.add_argument("--searched", help="TSV of what the search for close matches compared, per side (prepare_search.py)")
     return parser.parse_args()
 
 
@@ -319,10 +329,11 @@ def main():
         "sharedJGenes": shared_gene_names(target_melted, ref_melted, "jGene"),
     }
 
-    skipped = read_skipped(args.skipped) if args.skipped is not None else {}
+    searched = read_searched(args.searched) if args.searched is not None else {}
 
-    def side(name, df, melted, best, dropped):
-        lengths = melted["sequence"].str.len_chars()
+    def side(name, df, keyed, best, dropped):
+        # The sequences compared: those the join can pair, unless a search says what it compared.
+        lengths = keyed.filter(pl.col("match_key").is_not_null())["sequence"].str.len_chars()
         return {
             "side": name,
             "matched": best.height,
@@ -331,18 +342,18 @@ def main():
             "dropped": dropped,
             "minLen": lengths.min(),
             "maxLen": lengths.max(),
-            **skipped.get(name, {}),
+            **searched.get(name, {}),
             **shared_genes,
         }
 
     write_stats(
         args.stats,
         [
-            side("target", target_df, target_melted, target_best, target_dropped),
-            side("reference", ref_df, ref_melted, ref_best, ref_dropped),
+            side("target", target_df, target_keyed, target_best, target_dropped),
+            side("reference", ref_df, ref_keyed, ref_best, ref_dropped),
         ],
         extended,
-        args.skipped is not None,
+        args.searched is not None,
     )
 
 

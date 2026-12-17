@@ -75,7 +75,7 @@ def test_empty_chains_are_counted():
     assert skipped["empty"] == 2
 
 
-def test_main_writes_both_tables_and_the_skipped_counts(tmp_path: Path, monkeypatch):
+def test_main_writes_both_tables_the_skipped_counts_and_the_lengths_searched(tmp_path: Path, monkeypatch):
     target = tmp_path / "target.tsv"
     reference = tmp_path / "reference.tsv"
     table(chain("t1", "TGTAAAACCCTGG"), chain("t2", "TGTAANACCCTGG")).write_csv(target, separator="\t")
@@ -92,13 +92,16 @@ def test_main_writes_both_tables_and_the_skipped_counts(tmp_path: Path, monkeypa
             "--reference-trim", "1,1",
             "--query", str(tmp_path / "query.tsv"),
             "--db", str(tmp_path / "db.tsv"),
-            "--skipped", str(tmp_path / "skipped.tsv"),
+            "--searched", str(tmp_path / "searched.tsv"),
         ],
     )
     ps.main()
     assert (tmp_path / "query.tsv").read_text() == "clonotypeKey\tsequence\tvGene\tjGene\tlen\nt1\tAAAACCC\tIGHV1-1\tIGHJ1\t7\n"
     assert (tmp_path / "db.tsv").read_text() == "clonotypeKey\tsequence\tvGene\tjGene\tlen\nr1\tAAAACCC\tIGHV1-1\tIGHJ1\t7\n"
-    assert (tmp_path / "skipped.tsv").read_text() == "side\tempty\tletters\tgenes\ntarget\t0\t1\t0\nreference\t0\t0\t0\n"
+    # t2 is skipped for its N, so the target's lengths are t1's alone.
+    assert (tmp_path / "searched.tsv").read_text() == (
+        "side\tempty\tletters\tgenes\tminLen\tmaxLen\ntarget\t0\t1\t0\t7\t7\nreference\t0\t0\t0\t7\t7\n"
+    )
 
 
 def test_an_empty_side_gives_an_empty_table(tmp_path: Path):

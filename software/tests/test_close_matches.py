@@ -103,7 +103,7 @@ def prepare(tmp_path: Path, monkeypatch, inputs: list[str], trims: list[str]) ->
             *trims,
             "--query", str(tmp_path / "query.tsv"),
             "--db", str(tmp_path / "db.tsv"),
-            "--skipped", str(tmp_path / "skipped.tsv"),
+            "--searched", str(tmp_path / "searched.tsv"),
         ],
     )
     ps.main()

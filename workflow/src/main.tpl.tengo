@@ -231,7 +231,7 @@ wf.body(func(args) {
 			arg("--alphabet").arg(args.sequenceType).
 			arg("--query").arg("query.tsv").
 			arg("--db").arg("db.tsv").
-			arg("--skipped").arg("skipped.tsv")
+			arg("--searched").arg("searched.tsv")
 		if !args.useGeneMatching {
 			prepareBuilder = prepareBuilder.arg("--no-gene-matching")
 		}
@@ -241,7 +241,7 @@ wf.body(func(args) {
 		prepared := prepareBuilder.
 			saveFile("query.tsv").
 			saveFile("db.tsv").
-			saveFile("skipped.tsv").
+			saveFile("searched.tsv").
 			run()
 
 		// memory-from-limits sizes the JVM heap from the memory requested here, not from the
@@ -260,11 +260,11 @@ wf.body(func(args) {
 			searchBuilder = searchBuilder.arg(a)
 		}
 		// Without a thread count mitool starts one per host core.
-		searched := searchBuilder.
+		found := searchBuilder.
 			arg("--threads").argExpr("{system.cpu}").
 			saveFile("pairs.tsv").
 			run()
-		pairs = { pairs: searched.getFile("pairs.tsv"), skipped: prepared.getFile("skipped.tsv") }
+		pairs = { pairs: found.getFile("pairs.tsv"), searched: prepared.getFile("searched.tsv") }
 	}
 
 	// Run Python matching
@@ -295,9 +295,9 @@ wf.body(func(args) {
 	if !is_undefined(pairs) {
 		pythonBuilder = pythonBuilder.
 			addFile("pairs.tsv", pairs.pairs).
-			addFile("skipped.tsv", pairs.skipped).
+			addFile("searched.tsv", pairs.searched).
 			arg("--pairs").arg("pairs.tsv").
-			arg("--skipped").arg("skipped.tsv")
+			arg("--searched").arg("searched.tsv")
 	}
 	python := pythonBuilder.
 		saveFile("toReference.tsv").

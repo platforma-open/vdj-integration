@@ -100,7 +100,7 @@ def prepare(tmp_path: Path, monkeypatch, inputs: list[str], options: list[str]) 
             *options,
             "--query", str(tmp_path / "query.tsv"),
             "--db", str(tmp_path / "db.tsv"),
-            "--skipped", str(tmp_path / "skipped.tsv"),
+            "--searched", str(tmp_path / "searched.tsv"),
         ],
     )
     ps.main()
@@ -151,7 +151,7 @@ def both_modes(tmp_path: Path, monkeypatch, use_genes: bool, search) -> tuple[di
         tmp_path,
         monkeypatch,
         inputs,
-        options + ["--pairs", str(tmp_path / "pairs.tsv"), "--skipped", str(tmp_path / "skipped.tsv")],
+        options + ["--pairs", str(tmp_path / "pairs.tsv"), "--searched", str(tmp_path / "searched.tsv")],
     )
     return exact, fuzzy
 
@@ -159,8 +159,11 @@ def both_modes(tmp_path: Path, monkeypatch, use_genes: bool, search) -> tuple[di
 def assert_same_pairs(exact: dict, fuzzy: dict) -> None:
     for name in ("toTarget", "toReference"):
         assert fuzzy[name].equals(exact[name]), name
-    for name in ("targetMatchCount", "refMatchCount", "stats"):
+    for name in ("targetMatchCount", "refMatchCount"):
         assert fuzzy[name].select(exact[name].columns).equals(exact[name]), name
+    # The lengths differ by design: a search measures only the sequences it searched.
+    for column in ("matched", "total"):
+        assert fuzzy["stats"][column].equals(exact["stats"][column]), column
     assert fuzzy["stats"]["exact"].equals(fuzzy["stats"]["matched"])
 
 

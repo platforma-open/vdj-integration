@@ -476,3 +476,45 @@ def test_an_empty_side_writes_empty_outputs_and_true_statistics(tmp_path, monkey
             f"target\t0\t{totals['target']}\t0\t0\t{lengths['target']}\t0\t0",
             f"reference\t0\t{totals['reference']}\t0\t0\t{lengths['reference']}\t0\t0",
         )
+
+
+# What the search compared, from the preparation step
+
+
+def test_the_search_gives_the_skipped_counts_and_the_lengths_compared(tmp_path, monkeypatch):
+    # The preparation step skipped t2 for its N and searched t1 alone: the lengths are t1's,
+    # not those of every sequence the side has.
+    (tmp_path / "searched.tsv").write_text(
+        "side\tempty\tletters\tgenes\tminLen\tmaxLen\ntarget\t1\t1\t0\t4\t4\nreference\t0\t0\t2\t6\t6\n"
+    )
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAA"), chain("t2", "ACGNACGTAC")],
+        reference=[chain("r1", "AAAAAA")],
+        target_abundance=abundance(("s1", "t1", 1), ("s1", "t2", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+        extra=[
+            "--pairs", write_pairs(tmp_path / "pairs.tsv", []),
+            "--searched", str(tmp_path / "searched.tsv"),
+        ],
+    )
+    assert out["stats"] == tsv(
+        "side\tmatched\ttotal\texact\tdropped\tminLen\tmaxLen\tskippedEmpty\tskippedLetters\tskippedGenes\tsharedVGenes\tsharedJGenes",
+        "target\t0\t2\t0\t0\t4\t4\t1\t1\t0\t1\t1",
+        "reference\t0\t1\t0\t0\t6\t6\t0\t0\t2\t1\t1",
+    )
+
+
+def test_exact_lengths_leave_out_what_the_join_cannot_pair(tmp_path, monkeypatch):
+    # With genes required, t2 has no V gene and is compared with nothing.
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "TAAAAT"), chain("t2", "TAAAAAAAAT", v=None)],
+        reference=[chain("r1", "AAAA")],
+        target_abundance=abundance(("s1", "t1", 1), ("s1", "t2", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+        extra=["--target-trim", "1,1"],
+    )
+    assert out["stats"].splitlines()[1].split("\t")[5:7] == ["4", "4"]

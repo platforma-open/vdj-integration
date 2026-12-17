@@ -3,7 +3,7 @@ reference's as the database.
 
 Each side's chains are melted into rows and cut where the border rules say, as the matching step
 does, so the search compares the same strings the matching step joins on. Then each row is kept or
-skipped, and the skipped ones are counted per side:
+skipped. Per side, the step counts the skipped ones and measures the kept ones:
 
 - empty: a chain without a sequence;
 - letters: a sequence with a letter outside the alphabet's plain letters (A, C, G and T, or the
@@ -12,7 +12,8 @@ skipped, and the skipped ones are counted per side:
 - genes: with genes required to match, a row without a V or a J gene, which in the matching step
   matches nothing.
 
-A skipped row still matches where it is identical on both sides: the matching step joins
+The lengths, the shortest and the longest sequence searched, are what the identity threshold is
+applied to. A skipped row still matches where it is identical on both sides: the matching step joins
 identical sequences on its own. Sequences are upper-cased and gene names lose the allele, as in
 the matching step. The `len` column lets the search compare only sequences of one length, which is all
 it can pair without indels, and keeps the search tree small.
@@ -45,7 +46,7 @@ def prepare(
     alphabet: str,
     use_genes: bool,
 ) -> tuple[pl.DataFrame, dict]:
-    """One side's rows to search, and how many were skipped for each reason."""
+    """One side's rows to search, and how many chains were skipped for each reason."""
     skipped = {"empty": empty_sequences(df)}
     rows, _ = mc.trim_sequences(mc.melt_chains(df, ""), trim)
 
@@ -69,6 +70,11 @@ def prepare(
     return rows.select(columns + ["len"]), skipped
 
 
+def lengths(rows: pl.DataFrame) -> dict:
+    """The shortest and the longest sequence of a side's rows to search; empty for no rows."""
+    return {"minLen": rows["len"].min(), "maxLen": rows["len"].max()}
+
+
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", required=True, help="Target chains TSV, as for the matching step")
@@ -79,7 +85,9 @@ def parse_args():
     parser.add_argument("--reference-trim", type=mc.parse_trim, help="S,E: as for the matching step")
     parser.add_argument("--query", required=True, help="Output: the target's rows to search")
     parser.add_argument("--db", required=True, help="Output: the reference's rows to search in")
-    parser.add_argument("--skipped", required=True, help="Output: rows skipped per side and reason")
+    parser.add_argument(
+        "--searched", required=True, help="Output: per side, rows skipped for each reason and the lengths searched"
+    )
     return parser.parse_args()
 
 
@@ -90,12 +98,11 @@ def main():
     db, reference_skipped = prepare(mc.read_tsv(args.reference), args.reference_trim, args.alphabet, use_genes)
     query.write_csv(args.query, separator="\t")
     db.write_csv(args.db, separator="\t")
+    sides = [target_skipped | lengths(query), reference_skipped | lengths(db)]
     pl.DataFrame(
-        {
-            "side": ["target", "reference"],
-            **{reason: [target_skipped[reason], reference_skipped[reason]] for reason in mc.SKIPPED_REASONS},
-        }
-    ).write_csv(args.skipped, separator="\t")
+        {"side": ["target", "reference"], **{c: [side[c] for side in sides] for c in mc.SEARCHED_COLUMNS}},
+        schema_overrides={c: pl.Int64 for c in mc.SEARCHED_COLUMNS},
+    ).write_csv(args.searched, separator="\t")
 
 
 if __name__ == "__main__":
