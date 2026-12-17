@@ -317,9 +317,10 @@ def test_trimmed_sides_match_on_what_is_left(tmp_path, monkeypatch):
     assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink", "t1\tr1\t1.0")
     assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence\teditDistance", "t1\t1\t1.0\t0")
     assert out["stats"] == tsv(
-        "side\tmatched\ttotal\texact\tdropped\tsharedVGenes\tsharedJGenes",
-        "target\t1\t2\t1\t1\t1\t1",
-        "reference\t1\t1\t1\t0\t1\t1",
+        "side\tmatched\ttotal\texact\tdropped\tminLen\tmaxLen\tsharedVGenes\tsharedJGenes",
+        # Both sides compare 7 letters: what is left of t1 and of r1.
+        "target\t1\t2\t1\t1\t7\t7\t1\t1",
+        "reference\t1\t1\t1\t0\t7\t7\t1\t1",
     )
 
 
@@ -370,9 +371,9 @@ def test_pairs_add_close_matches_to_the_exact_ones(tmp_path, monkeypatch):
         "r2\t2\t0.675\t1",
     )
     assert out["stats"] == tsv(
-        "side\tmatched\ttotal\texact\tdropped\tsharedVGenes\tsharedJGenes",
-        "target\t2\t2\t1\t0\t1\t1",
-        "reference\t2\t2\t1\t0\t1\t1",
+        "side\tmatched\ttotal\texact\tdropped\tminLen\tmaxLen\tsharedVGenes\tsharedJGenes",
+        "target\t2\t2\t1\t0\t4\t4\t1\t1",
+        "reference\t2\t2\t1\t0\t4\t4\t1\t1",
     )
 
 
@@ -389,9 +390,9 @@ def test_pairs_without_any_match_still_write_every_column(tmp_path, monkeypatch)
     assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink")
     assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence\teditDistance")
     assert out["stats"] == tsv(
-        "side\tmatched\ttotal\texact\tdropped\tsharedVGenes\tsharedJGenes",
-        "target\t0\t1\t0\t0\t1\t1",
-        "reference\t0\t1\t0\t0\t1\t1",
+        "side\tmatched\ttotal\texact\tdropped\tminLen\tmaxLen\tsharedVGenes\tsharedJGenes",
+        "target\t0\t1\t0\t0\t4\t4\t1\t1",
+        "reference\t0\t1\t0\t0\t4\t4\t1\t1",
     )
 
 
