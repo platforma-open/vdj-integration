@@ -13,8 +13,8 @@ skipped, and the skipped ones are counted per side:
   matches nothing.
 
 A skipped row still matches where it is identical on both sides: the matching step joins
-identical sequences on its own. Sequences are upper-cased; gene names lose the allele, as in the
-matching step. The `len` column lets the search compare only sequences of one length, which is all
+identical sequences on its own. Sequences are upper-cased and gene names lose the allele, as in
+the matching step. The `len` column lets the search compare only sequences of one length, which is all
 it can pair without indels, and keeps the search tree small.
 """
 
@@ -48,7 +48,6 @@ def prepare(
     """One side's rows to search, and how many were skipped for each reason."""
     skipped = {"empty": empty_sequences(df)}
     rows, _ = mc.trim_sequences(mc.melt_chains(df, ""), trim)
-    rows = rows.with_columns(pl.col("sequence").str.to_uppercase())
 
     plain = rows.filter(pl.col("sequence").str.contains(f"^[{LETTERS[alphabet]}]+$"))
     skipped["letters"] = rows.height - plain.height

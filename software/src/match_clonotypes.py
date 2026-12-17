@@ -19,6 +19,9 @@ def melt_chains(df: pl.DataFrame, prefix: str) -> pl.DataFrame:
 
     Input columns: clonotypeKey, sequence_0, vGene_0, jGene_0, sequence_1, vGene_1, jGene_1, ...
     Output columns: clonotypeKey, sequence, vGene, jGene
+
+    Sequences are upper-cased, so that both modes compare letters alike: MiXCR writes bases filled
+    in from the germline in lower case.
     """
     seq_cols = sorted([c for c in df.columns if c.startswith("sequence_")])
     if not seq_cols:
@@ -54,7 +57,7 @@ def melt_chains(df: pl.DataFrame, prefix: str) -> pl.DataFrame:
     melted = pl.concat(frames)
     # Drop rows where sequence is null
     melted = melted.filter(pl.col("sequence").is_not_null() & (pl.col("sequence") != ""))
-    return melted
+    return melted.with_columns(pl.col("sequence").cast(pl.Utf8).str.to_uppercase())
 
 
 def build_match_key(df: pl.DataFrame, use_gene_matching: bool = True) -> pl.DataFrame:
