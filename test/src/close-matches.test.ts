@@ -92,7 +92,10 @@ const name = (s: Scenario) =>
   `${plateOf(s.plate).substitutions[s.feature]} substitutions, ${s.feature} ${s.alphabet} ` +
   `${s.mode}${s.genes === false ? " without genes" : ""}`;
 
-/** Heavy-chain region lengths of a plate's wells, as Clone Annotation cuts them. */
+/**
+ * Region lengths of a plate's wells, as Clone Annotation cuts them, on one chain: A is the heavy
+ * chain of an IG pair, B the light one.
+ */
 async function regionLengths(
   project: ML.Project,
   ml: ML.MiddleLayer,
@@ -100,6 +103,7 @@ async function regionLengths(
   wellByVariant: Map<Cell, string | undefined>,
   feature: Feature,
   alphabet: Alphabet,
+  chain: "A" | "B" = "A",
 ) {
   const id = await poolColumnId(
     project,
@@ -108,7 +112,7 @@ async function regionLengths(
       isSequence(s) &&
       s.domain?.["pl7.app/vdj/feature"] === feature &&
       s.domain?.["pl7.app/alphabet"] === alphabet &&
-      s.domain?.["pl7.app/vdj/scClonotypeChain"] === "A" &&
+      s.domain?.["pl7.app/vdj/scClonotypeChain"] === chain &&
       s.domain?.["pl7.app/vdj/scClonotypeChain/index"] === "primary",
   );
   const lengths: Record<string, number> = {};
@@ -267,12 +271,40 @@ blockTest(
         )
         .not.toContain("pl7.app/vdj/integration/editDistance");
     }
-    await run({
+    const closeCdr3 = await run({
       plate: "Plate clones, 1 substitution in CDR3",
       feature: "CDR3",
       alphabet: "nucleotide",
       mode: "fuzzy",
     });
+    const firstExports = await exportNames(project, integrationId);
+
+    // The lengths the settings show after the run: those of the target sequences the search was
+    // given. The target's chains are not told apart, so the range covers the light chain as well
+    // as the heavy one the reference holds.
+    const substituted = plates.get("Plate clones, 1 substitution in CDR3");
+    if (substituted === undefined) throw new Error("No plate with one substitution in CDR3");
+    const lengthsOf = async (chain: "A" | "B") =>
+      Object.values(
+        await regionLengths(
+          project,
+          ml,
+          substituted.annotationId,
+          substituted.wells,
+          "CDR3",
+          "nucleotide",
+          chain,
+        ),
+      );
+    const heavy = await lengthsOf("A");
+    const both = [...heavy, ...(await lengthsOf("B"))];
+    report("compared lengths", {
+      stats: { minLen: closeCdr3?.stats.target.minLen, maxLen: closeCdr3?.stats.target.maxLen },
+      heavy: [Math.min(...heavy), Math.max(...heavy)],
+      bothChains: [Math.min(...both), Math.max(...both)],
+    });
+    expect(closeCdr3?.stats.target.minLen).toBe(Math.min(...both));
+    expect(closeCdr3?.stats.target.maxLen).toBe(Math.max(...both));
 
     // What the search exports and shows: the differences on both sides and in the table.
     const exported = await poolSpecs(
@@ -323,13 +355,27 @@ blockTest(
     const at = table.columns.indexOf(differences[0]);
     expect(table.rows.map((row) => row[at])).toEqual([1, 1, 1, 1, 1, 1]);
 
-    // Genes not required: the same pairs.
+    // Genes not required: the same pairs. The run right after the previous one exports its
+    // columns under the same names.
     await run({
       plate: "Plate clones, 1 substitution in CDR3",
       feature: "CDR3",
       alphabet: "nucleotide",
       mode: "fuzzy",
       genes: false,
+    });
+    const secondExports = await exportNames(project, integrationId);
+    report("exportNames", { first: firstExports, second: secondExports });
+    expect(secondExports).toEqual(firstExports);
+    // The pool names an export after its frame, `pf`, and the column's name within it.
+    expect(firstExports).toEqual({
+      "pl7.app/vdj/integration/toTarget [pl7.app/vdj/clonotypeKey, pl7.app/variantKey]": "pf.link0",
+      "pl7.app/vdj/integration/confidence [pl7.app/variantKey]": "pf.confidence1",
+      "pl7.app/vdj/integration/matchCount [pl7.app/variantKey]": "pf.matchCount2",
+      "pl7.app/vdj/integration/confidence [pl7.app/vdj/clonotypeKey]": "pf.confidence3",
+      "pl7.app/vdj/integration/matchCount [pl7.app/vdj/clonotypeKey]": "pf.matchCount4",
+      "pl7.app/vdj/integration/editDistance [pl7.app/variantKey]": "pf.targetEditDistance",
+      "pl7.app/vdj/integration/editDistance [pl7.app/vdj/clonotypeKey]": "pf.referenceEditDistance",
     });
 
     // Three substitutions outside CDR3: within the domain's budget wherever the region is long
@@ -377,4 +423,13 @@ async function blockTable(project: ML.Project, ml: ML.MiddleLayer, integrationId
     2 * MINUTE,
   );
   return tableRows(ml, model);
+}
+
+/** The export name of each column the block exports, keyed by the column's name and axes. */
+async function exportNames(project: ML.Project, integrationId: string) {
+  const pool = await project.getPoolColumns().getValue();
+  const names: Record<string, string> = {};
+  for (const c of pool.columns.filter((c) => c.producedBy === integrationId))
+    names[`${c.spec.name} [${c.spec.axesSpec.map((a) => a.name).join(", ")}]`] = c.exportName;
+  return names;
 }

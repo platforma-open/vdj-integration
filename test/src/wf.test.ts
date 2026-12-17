@@ -229,7 +229,9 @@ blockTest(
       matchStats: okValue(state.outputs, "matchStats"),
       resultsTableErrors: outputErrors(state.outputs, "resultsTable"),
     });
-    expect(failure).toMatch(/VDJRegionInFrame amino acid/);
+    expect(failure).toMatch(
+      /The target dataset has no VDJRegionInFrame amino acid sequence: pick a matching region both datasets have\./,
+    );
   },
 );
 
