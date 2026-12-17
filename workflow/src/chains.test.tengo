@@ -1,0 +1,111 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+chains := import(":chains")
+
+// A column as the bundle returns it, named so a test can tell which one ended up where; with a
+// chain and a chain index, or with neither (a bulk dataset's column).
+column := func(name, ...chain) {
+	domain := {}
+	if len(chain) == 2 {
+		domain["pl7.app/vdj/scClonotypeChain"] = chain[0]
+		domain["pl7.app/vdj/scClonotypeChain/index"] = chain[1]
+	}
+	return { name: name, spec: { domain: domain } }
+}
+
+namesOf := func(paired) {
+	res := []
+	for chain in paired {
+		res = append(res, {
+			key: chain.key,
+			sequence: chain.sequence.name,
+			vGene: is_undefined(chain.vGene) ? "-" : chain.vGene.name,
+			jGene: is_undefined(chain.jGene) ? "-" : chain.jGene.name
+		})
+	}
+	return res
+}
+
+Test_pairs_genes_by_chain_whatever_the_listed_order := func() {
+	res := chains.pairChains(
+		[column("seqB", "B", "primary"), column("seqA", "A", "primary")],
+		[column("vA", "A", "primary"), column("vB", "B", "primary")],
+		[column("jB", "B", "primary"), column("jA", "A", "primary")]
+	)
+	test.isTrue(is_undefined(res.problem), "no error expected")
+	test.isEqual([
+		{ key: "A/primary", sequence: "seqA", vGene: "vA", jGene: "jA" },
+		{ key: "B/primary", sequence: "seqB", vGene: "vB", jGene: "jB" }
+	], namesOf(res.chains), "chains ordered by key, genes next to their own chain")
+	test.isTrue(chains.hasGenePair(res.chains), "both chains have V and J")
+}
+
+Test_pairs_a_bulk_dataset_without_chain_domains := func() {
+	res := chains.pairChains(
+		[column("seq")],
+		[column("v")],
+		[column("j")]
+	)
+	test.isEqual([{ key: "/", sequence: "seq", vGene: "v", jGene: "j" }], namesOf(res.chains), "")
+}
+
+Test_keeps_a_chain_without_genes := func() {
+	// Single-cell MiXCR exports only the amino-acid CDR3 of a secondary chain, no genes.
+	res := chains.pairChains(
+		[column("seqA2", "A", "secondary"), column("seqA1", "A", "primary")],
+		[column("vA1", "A", "primary")],
+		[column("jA1", "A", "primary")]
+	)
+	test.isEqual([
+		{ key: "A/primary", sequence: "seqA1", vGene: "vA1", jGene: "jA1" },
+		{ key: "A/secondary", sequence: "seqA2", vGene: "-", jGene: "-" }
+	], namesOf(res.chains), "")
+	test.isTrue(chains.hasGenePair(res.chains), "the primary chain has V and J")
+}
+
+Test_leaves_out_genes_of_a_chain_without_a_sequence := func() {
+	res := chains.pairChains(
+		[column("seqA", "A", "primary")],
+		[column("vA", "A", "primary"), column("vB", "B", "primary")],
+		[column("jB", "B", "primary")]
+	)
+	test.isEqual([{ key: "A/primary", sequence: "seqA", vGene: "vA", jGene: "-" }], namesOf(res.chains), "")
+	test.isFalse(chains.hasGenePair(res.chains), "no chain has both V and J")
+}
+
+Test_refuses_two_sequence_columns_of_one_chain := func() {
+	// Clone Annotation's sub-region named like the region, next to the region itself.
+	res := chains.pairChains(
+		[column("region", "A", "primary"), column("subRegion", "A", "primary")],
+		[],
+		[]
+	)
+	test.isEqual("two sequence columns of the matching region describe chain A/primary", res.problem, "")
+}
+
+Test_refuses_two_gene_columns_of_one_chain := func() {
+	res := chains.pairChains(
+		[column("seq")],
+		[column("v1"), column("v2")],
+		[]
+	)
+	test.isEqual("two V gene columns describe chain (no chain domain)", res.problem, "")
+}
+
+Test_table_headers_number_genes_after_their_chain := func() {
+	// Single-cell order: genes only for the primary chains, listed before the sequences.
+	res := chains.pairChains(
+		[column("seqB2", "B", "secondary"), column("seqA1", "A", "primary"), column("seqB1", "B", "primary"), column("seqA2", "A", "secondary")],
+		[column("vB1", "B", "primary"), column("vA1", "A", "primary")],
+		[column("jA1", "A", "primary"), column("jB1", "B", "primary")]
+	)
+	headers := []
+	for c in chains.tableColumns(res.chains) {
+		headers = append(headers, c.header + "=" + c.column.name)
+	}
+	test.isEqual([
+		"sequence_0=seqA1", "vGene_0=vA1", "jGene_0=jA1",
+		"sequence_1=seqA2",
+		"sequence_2=seqB1", "vGene_2=vB1", "jGene_2=jB1",
+		"sequence_3=seqB2"
+	], headers, "a gene header carries the number of its own chain's sequence")
+}

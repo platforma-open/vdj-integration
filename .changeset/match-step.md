@@ -1,0 +1,5 @@
+---
+'@platforma-open/milaboratories.vdj-integration.software': minor
+---
+
+The matching step picks among a clonotype's candidates by fewest differences, then highest abundance, then key, so ties always end the same way and a candidate without abundance no longer wins over one with it. New optional arguments: `--target-trim` and `--reference-trim` cut a number of characters from both ends of each sequence before comparing, and `--pairs` adds close pairs from a file to the identical ones; with any of them the match count files carry `editDistance` and the statistics carry `exact`, `dropped`, `minLen` and `maxLen`. `--searched` takes what the preparation step (`prepare-search`) searched: the statistics then carry `skippedEmpty`, `skippedLetters` and `skippedGenes`, and the lengths are those of the sequences searched. `matched`, `total` and `exact` count clonotypes, `dropped` and `skipped*` chain sequences. A close pair's identity is computed from its differences and length rather than read rounded from the pairs file. A side with no rows gives empty outputs.

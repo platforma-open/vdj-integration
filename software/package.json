@@ -38,6 +38,15 @@
             "{pkg}/match_clonotypes.py"
           ]
         }
+      },
+      "prepare-search": {
+        "binary": {
+          "artifact": "py-archive",
+          "cmd": [
+            "python",
+            "{pkg}/prepare_search.py"
+          ]
+        }
       }
     }
   }

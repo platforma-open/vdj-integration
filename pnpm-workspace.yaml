@@ -8,26 +8,40 @@ packages:
   - workflow
 
 catalog:
-  "@milaboratories/ts-builder": 1.7.2
-  "@milaboratories/ts-configs": 1.4.0
-  "@platforma-sdk/workflow-tengo": 6.17.1
-  "@platforma-sdk/block-tools": 2.17.7
-  "@platforma-sdk/model": 1.86.0
-  "@platforma-sdk/ui-vue": 1.86.0
-  "@platforma-sdk/test": 1.86.1
-  "@platforma-sdk/tengo-builder": 4.1.13
-  "@platforma-sdk/package-builder": 3.16.1
+  "@milaboratories/ts-builder": 1.9.1
+  "@milaboratories/ts-configs": 1.4.1
+  "@platforma-sdk/workflow-tengo": 7.7.1
+  "@platforma-sdk/block-tools": 2.24.8
+  "@platforma-sdk/model": 1.98.9
+  "@platforma-sdk/ui-vue": 1.98.9
+  "@platforma-sdk/test": 1.98.12
+  "@platforma-sdk/tengo-builder": 4.1.41
+  "@platforma-sdk/package-builder": 3.18.2
   "@platforma-sdk/blocks-deps-updater": 2.2.0
   "@milaboratories/strings": 0.1.2
 
   "@platforma-open/milaboratories.runenv-python-3": 1.7.8
+  # An exact version: npm "latest" is a 2024 build without search-all.
+  "@platforma-open/milaboratories.software-mitool": 2.3.1-190-main
 
-  "turbo": 2.8.11
+  "turbo": ~2.11.10
 
   "shx": 0.4.0
   "@changesets/cli": 2.29.8
-  "@platforma-sdk/block-kind": 1.1.0
-  vue: 3.5.24
-  "@milaboratories/helpers": 1.14.5
+  "@platforma-sdk/block-kind": 1.1.1
+  vue: 3.5.44
+  "@milaboratories/helpers": 1.15.0
   vitest: ~4.0.18
   typescript: ~5.9.3
+  cross-env: ~10.1.0
+allowBuilds:
+  "@platforma-open/milaboratories.software-mitool": false
+  "@milaboratories/tengo-tester": false
+  esbuild: false
+  protobufjs: false
+  "@milaboratories/pframes-rs-node": true
+minimumReleaseAgeExclude:
+  - "@milaboratories/*"
+  - "@platforma-sdk/*"
+  - "@platforma-open/*"
+  - "@milaboratories-poc/*"

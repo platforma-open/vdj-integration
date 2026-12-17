@@ -6,11 +6,22 @@ import { name, version } from "../package.json" with { type: "json" };
 /** The alphabet the two datasets are matched on. */
 export type SequenceType = "nucleotide" | "aminoacid";
 
+/** Whether only identical sequences match, or close ones too. */
+export type MatchingMode = "exact" | "fuzzy";
+
+/**
+ * The identity a close match may go down to: the share of letters that agree, as `mitool
+ * search-all` reads it. 1 lets only identical sequences match. At 0.8 a 39-nucleotide CDR3 already
+ * takes 7 substitutions, and below it 8 or more, which no longer says the two are the same clone
+ * read with errors.
+ */
+export const IDENTITY_RANGE = { min: 0.8, max: 1 };
+
 /**
  * This block's init-params contract — everything a user sets by hand: the two
  * datasets to match (each optionally narrowed to one of its subset columns), the alphabet and feature the match runs on, whether V/J
- * genes have to agree, the subtitle they type, and the resource knobs the
- * Advanced Settings section exposes.
+ * genes have to agree, whether close sequences match too and how close, the subtitle they
+ * type, and the resource knobs the Advanced Settings section exposes.
  *
  * Two `BlockData` fields are deliberately absent. `subtitleLabel` is the two
  * chosen datasets' labels as the source project's result pool shows them, kept
@@ -32,6 +43,10 @@ export type BlockParams = {
   sequenceType?: SequenceType;
   feature?: string;
   useGeneMatching?: boolean;
+  /** Absent means exact. */
+  matchingMode?: MatchingMode;
+  /** The identity of close matches; absent means the default for the region. */
+  identityThreshold?: number;
   customBlockLabel?: string;
   mem?: number;
   cpu?: number;
@@ -49,6 +64,8 @@ function parseInitializationParams(value: unknown): BlockParams {
     sequenceType,
     feature,
     useGeneMatching,
+    matchingMode,
+    identityThreshold,
     customBlockLabel,
     mem,
     cpu,
@@ -63,9 +80,11 @@ function parseInitializationParams(value: unknown): BlockParams {
       "referenceFilterRef",
       "a subset column reference",
     ),
-    sequenceType: optionalSequenceType(sequenceType),
+    sequenceType: optionalOneOf(SEQUENCE_TYPES, sequenceType, "sequenceType"),
     feature: optionalString(feature, "feature"),
     useGeneMatching: optionalBoolean(useGeneMatching, "useGeneMatching"),
+    matchingMode: optionalOneOf(MATCHING_MODES, matchingMode, "matchingMode"),
+    identityThreshold: optionalNumberWithin(identityThreshold, IDENTITY_RANGE, "identityThreshold"),
     customBlockLabel: optionalString(customBlockLabel, "customBlockLabel"),
     mem: optionalIntegerWithin(mem, 1, 1012, "mem", "GiB"),
     cpu: optionalIntegerWithin(cpu, 1, 128, "cpu", "cores"),
@@ -79,7 +98,8 @@ export const kind = defineBlockKind<BlockParams>({ name, version, parseInitializ
 
 // Internals
 
-const SEQUENCE_TYPES: readonly string[] = ["nucleotide", "aminoacid"];
+const SEQUENCE_TYPES: readonly SequenceType[] = ["nucleotide", "aminoacid"];
+const MATCHING_MODES: readonly MatchingMode[] = ["exact", "fuzzy"];
 
 /** A reference to a column another block published. Checked with the SDK's own
  *  guard, so the brand and the optional enrichment flag stay in step with it. */
@@ -93,11 +113,26 @@ function optionalPlRef(
   return value;
 }
 
-function optionalSequenceType(value: unknown): SequenceType | undefined {
+function optionalOneOf<T extends string>(
+  values: readonly T[],
+  value: unknown,
+  at: string,
+): T | undefined {
   if (value === undefined) return undefined;
-  if (typeof value !== "string" || !SEQUENCE_TYPES.includes(value))
-    throw new Error(`'sequenceType' must be one of: ${SEQUENCE_TYPES.join(", ")}.`);
-  return value as SequenceType;
+  const found = values.find((v) => v === value);
+  if (found === undefined) throw new Error(`'${at}' must be one of: ${values.join(", ")}.`);
+  return found;
+}
+
+function optionalNumberWithin(
+  value: unknown,
+  range: { min: number; max: number },
+  at: string,
+): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !(value >= range.min && value <= range.max))
+    throw new Error(`'${at}' must be a number between ${range.min} and ${range.max}.`);
+  return value;
 }
 
 function optionalString(value: unknown, at: string): string | undefined {

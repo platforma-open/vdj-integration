@@ -12,6 +12,10 @@
     "check": "ts-builder check --target block-test"
   },
   "dependencies": {
+    "@platforma-open/milaboratories.clone-annotation.block": "https://npm.platforma.bio/@platforma-open/milaboratories.clone-annotation.block/-/milaboratories.clone-annotation.block-1.6.0.tgz",
+    "@platforma-open/milaboratories.mixcr-clonotyping-2": "https://npm.platforma.bio/@platforma-open/milaboratories.mixcr-clonotyping-2/-/milaboratories.mixcr-clonotyping-2-3.35.0.tgz",
+    "@platforma-open/milaboratories.samples-and-data": "^2.17.0",
+    "@platforma-sdk/model": "catalog:",
     "this-block": "workspace:@platforma-open/milaboratories.vdj-integration@*"
   },
   "devDependencies": {

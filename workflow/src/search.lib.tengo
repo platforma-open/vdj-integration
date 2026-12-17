@@ -1,0 +1,66 @@
+// The search for close matches: `mitool search-all` over the two tables the preparation step
+// writes (software/src/prepare_search.py), the target as the query and the reference as the
+// database. Substitutions only: the search runs without --indels.
+
+ll := import("@platforma-sdk/workflow-tengo:ll")
+
+// Regions no longer than CDR3, whose search was measured to fit the smaller memory.
+SHORT_FEATURES := ["CDR1", "CDR2", "CDR3"]
+
+/**
+ * The columns whose values must be equal for two rows to be compared. Without indels only
+ * sequences of one length can pair, so the length is always among them; it keeps each search
+ * tree small, and the memory follows the largest group. With genes required to match, the
+ * genes join it.
+ */
+bucketBy := func(useGeneMatching) {
+	if useGeneMatching {
+		return "vGene,jGene,len"
+	}
+	return "len"
+}
+
+/**
+ * Resources of the search when the user set none. Measured on 1 000 000 database rows grouped
+ * by length: CDR3 needs 1.5 GB of heap, the whole domain 2-3 GB; mitool's memory-from-limits
+ * entry point gives the JVM 2 GiB of 4 GiB and 5.7 GiB of 8 GiB. A region longer than CDR3
+ * gets the domain's memory. Time falls with threads almost linearly: 100 000 domains against
+ * 1 000 000 take about a minute on 4.
+ */
+resources := func(feature, mem, cpu) {
+	isShort := false
+	for f in SHORT_FEATURES {
+		if f == feature {
+			isShort = true
+		}
+	}
+	return {
+		mem: is_undefined(mem) ? (isShort ? "4GiB" : "8GiB") : string(mem) + "GiB",
+		cpu: is_undefined(cpu) ? 4 : cpu
+	}
+}
+
+/**
+ * The arguments after `search-all query.tsv pairs.tsv`. The pairs file then holds one row per
+ * pair of rows within the identity: query_id (target clonotype), hit_id (reference clonotype),
+ * edit_distance, identity, as the matching step reads it.
+ */
+searchArgs := func(identity, sequenceType, useGeneMatching) {
+	ll.assert(!is_undefined(identity), "search.searchArgs: no identity")
+	return [
+		"-a", sequenceType == "nucleotide" ? "nt" : "aa",
+		"-d", "db.tsv",
+		"-c", "sequence",
+		"--query-id-column", "clonotypeKey",
+		"--db-id-column", "clonotypeKey",
+		"--identity", string(identity),
+		"--hits-only",
+		"--bucket-by", bucketBy(useGeneMatching)
+	]
+}
+
+export ll.toStrict({
+	bucketBy: bucketBy,
+	resources: resources,
+	searchArgs: searchArgs
+})

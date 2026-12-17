@@ -1,0 +1,75 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+outputs := import(":outputs")
+
+// The frames the block exports, by the keys their imports give the columns.
+EXPORTED := [
+	{ link: "toTarget" },
+	{ matchCount: "target matchCount", confidence: "target confidence" },
+	{ matchCount: "reference matchCount", confidence: "reference confidence" }
+]
+
+Test_exported_names_are_the_same_in_every_run := func() {
+	expected := [
+		{ name: "link0", column: "toTarget" },
+		{ name: "confidence1", column: "target confidence" },
+		{ name: "matchCount2", column: "target matchCount" },
+		{ name: "confidence3", column: "reference confidence" },
+		{ name: "matchCount4", column: "reference matchCount" }
+	]
+	// Tengo walks a map in random order: a name that followed it would change within a few runs.
+	for i := 0; i < 20; i++ {
+		test.isEqual(expected, outputs.numberedColumns(EXPORTED), "run " + string(i))
+	}
+}
+
+// The results table's other headers (outputs.lib.tengo, buildOutputPFrames).
+OTHER_HEADERS := ["targetMatchCount", "targetConfidence", "refMatchCount", "refConfidence", "editDistance"]
+
+column := func(label) {
+	return { spec: { name: "pl7.app/vdj/sequence", valueType: "String", annotations: { "pl7.app/label": label } } }
+}
+
+// A single-cell side: four sequence columns, genes for the two primary chains.
+singleCell := func() {
+	return { seqs: [column("A1"), column("A2"), column("B1"), column("B2")], vGenes: [column("VA"), column("VB")], jGenes: [column("JA"), column("JB")] }
+}
+bulk := func() {
+	return { seqs: [column("CDR3")], vGenes: [column("V")], jGenes: [column("J")] }
+}
+
+headersOf := func(sides) {
+	res := []
+	for c in outputs.chainImportColumns(sides, "block") {
+		res = append(res, c.importCol.column)
+	}
+	return res
+}
+
+Test_results_table_headers_are_unique := func() {
+	headers := headersOf({ target: singleCell(), reference: bulk() })
+	test.isEqual(["targetSeq0", "targetSeq1", "targetSeq2", "targetSeq3", "targetVGene0", "targetVGene1", "targetJGene0", "targetJGene1", "refSeq0", "refVGene0", "refJGene0"], headers, "single-cell target, bulk reference")
+	seen := {}
+	for h in headers + OTHER_HEADERS {
+		test.isEqual(undefined, seen[h], "unique: " + h)
+		seen[h] = true
+	}
+	labels := []
+	for c in outputs.chainImportColumns({ target: bulk(), reference: bulk() }, "block") {
+		labels = append(labels, c.importCol.spec.annotations["pl7.app/label"])
+	}
+	test.isEqual(["CDR3 (target)", "V (target)", "J (target)", "CDR3 (reference)", "V (reference)", "J (reference)"], labels, "labels carry the side")
+}
+
+Test_results_columns_keep_their_names_when_another_comes_or_goes := func() {
+	exact := { targetSeq0: "s", refSeq0: "r", targetMatchCount: "m" }
+	fuzzy := { targetSeq0: "s", refSeq0: "r", targetMatchCount: "m", editDistance: "d" }
+	names := func(frame) {
+		res := {}
+		for c in outputs.keyedColumns(frame) {
+			res[c.name] = c.column
+		}
+		return res
+	}
+	test.isEqual(exact, names(exact), "each column under its header")
+	test.isEqual(fuzzy, names(fuzzy), "the fuzzy mode adds a column and moves none")
+}

@@ -1,22 +1,34 @@
+import type { MatchingMode } from "@platforma-open/milaboratories.vdj-integration.kind";
 import { kind } from "@platforma-open/milaboratories.vdj-integration.kind";
 import type {
   DatasetOption,
   InferOutputsType,
   PlDataTableStateV2,
   PlRef,
-  PObjectSpec,
   RenderCtxBase,
 } from "@platforma-sdk/model";
 import {
   BlockModelV3,
   buildDatasetOptions,
-  createGlobalPObjectId,
   createPlDataTableStateV2,
   createPlDataTableV2,
   DataModelBuilder,
-  isPColumnSpec,
   plRefsEqual,
 } from "@platforma-sdk/model";
+import { datasetPairKey, isDataset, isDatasetSubset } from "./datasets";
+import type { SequenceColumnFacts } from "./features";
+import { sequenceColumnFacts, sharedFeatures } from "./features";
+import type { PairFacts } from "./issues";
+import { argsOf } from "./args";
+import { argsIssuesOf } from "./issues";
+import { parseMatchStats } from "./stats";
+
+export { datasetPairKey } from "./datasets";
+export type { PairFacts, PairIssues } from "./issues";
+export { pairFactsOf, pairIssues } from "./issues";
+export type { MatchStats, SideStats } from "./stats";
+export { budgetText, comparedLengths, defaultIdentity } from "./fuzzy";
+export { geneNamesWarning, noMatchHint, sideSummary, skippedNotice } from "./stats";
 
 export type BlockData = {
   customBlockLabel: string;
@@ -34,9 +46,19 @@ export type BlockData = {
   sequenceType: "nucleotide" | "aminoacid";
   feature?: string;
   useGeneMatching: boolean;
+  /** Absent means exact: blocks saved before close matches had no mode. */
+  matchingMode?: MatchingMode;
+  /** The identity close matches need; absent means the region's default. */
+  identityThreshold?: number;
   mem?: number;
   cpu?: number;
   tableState: PlDataTableStateV2;
+  /**
+   * What the result pool says about the picked pair, for `argsIssues`, which cannot read the
+   * pool. Kept in sync by the UI; never reaches the workflow. Undefined until the UI first sees
+   * the pair's options, and then Run is not held back on it.
+   */
+  pairFacts?: PairFacts;
 };
 
 /** Data as stored before `subtitleLabel` replaced the UI-computed `defaultBlockLabel`. */
@@ -44,33 +66,25 @@ export type BlockDataV1 = Omit<BlockData, "subtitleLabel"> & {
   defaultBlockLabel: string;
 };
 
+/** A field the Run gate requires may be absent: `argsIssues` then keeps the block from running. */
 export type BlockArgs = {
-  targetRef: PlRef;
+  targetRef?: PlRef;
   /** `targetFilterRef` as its column id: the workflow stamps this string as the target-side
    *  outputs' `pl7.app/inputSubset`. Absent without a filter. */
   targetFilter?: string;
-  referenceRef: PlRef;
+  referenceRef?: PlRef;
   /** As targetFilter, for the reference. */
   referenceFilter?: string;
   sequenceType: "nucleotide" | "aminoacid";
-  feature: string;
+  feature?: string;
   useGeneMatching: boolean;
   mem?: number;
   cpu?: number;
+  /** Present only when close matches are searched for, so exact args are as they always were. */
+  matchingMode?: "fuzzy";
+  /** The identity close matches need: the user's threshold, else the region's default. */
+  identity?: number;
 };
-
-// Key axes of the datasets this block matches: bulk and single-cell clonotypes.
-const DATASET_KEY_AXES: ReadonlySet<string> = new Set([
-  "pl7.app/vdj/clonotypeKey",
-  "pl7.app/vdj/scClonotypeKey",
-]);
-
-const isDataset = (spec: PObjectSpec): boolean =>
-  isPColumnSpec(spec) &&
-  spec.annotations?.["pl7.app/isAnchor"] === "true" &&
-  spec.axesSpec.length === 2 &&
-  spec.axesSpec[0].name === "pl7.app/sampleId" &&
-  DATASET_KEY_AXES.has(spec.axesSpec[1].name);
 
 const datasetOptionConfig = {
   label: {
@@ -78,10 +92,6 @@ const datasetOptionConfig = {
     addLabelAsSuffix: true,
   },
 };
-
-/** Column id of a subset filter: the form the workflow stamps as `pl7.app/inputSubset`. */
-const filterIdOf = (ref: PlRef | undefined): string | undefined =>
-  ref && createGlobalPObjectId(ref.blockId, ref.name);
 
 /**
  * The datasets one side can pick, each with its subset columns (`pl7.app/isSubset`, e.g.
@@ -97,11 +107,7 @@ function datasetOptionsExcept(
   const options =
     buildDatasetOptions(ctx, {
       primary: isDataset,
-      // Only subsets keyed by the clonotype axis alone: matching is per clonotype.
-      filter: (spec) =>
-        isPColumnSpec(spec) &&
-        spec.axesSpec.length === 1 &&
-        DATASET_KEY_AXES.has(spec.axesSpec[0].name),
+      filter: isDatasetSubset,
       requireEnrichments: false,
     }) ?? [];
   return options
@@ -112,10 +118,43 @@ function datasetOptionsExcept(
     });
 }
 
-/** The target + reference pair, by column id: tags outputs with the datasets they were computed
- *  for, so the UI can tell them from ones left over from a previous pick. */
-export function datasetPairKey(targetRef: PlRef, referenceRef: PlRef): string {
-  return `${filterIdOf(targetRef)}|${filterIdOf(referenceRef)}`;
+/**
+ * The region sequence columns of one dataset, in both alphabets. Scoped to the dataset's key
+ * axis: a selector without `axes` carries no anchor reference and is matched against the whole
+ * result pool, so another dataset's regions would show up as this one's. Of a single-cell
+ * dataset only the primary chains count.
+ */
+function sequenceColumnsOf(
+  ctx: RenderCtxBase<unknown, BlockData>,
+  ref: PlRef,
+): SequenceColumnFacts[] | undefined {
+  const isSingleCell =
+    ctx.resultPool.getPColumnSpecByRef(ref)?.axesSpec[1]?.name === "pl7.app/vdj/scClonotypeKey";
+  const columns = ctx.resultPool.getAnchoredPColumns({ main: ref }, [
+    {
+      axes: [{ anchor: "main", idx: 1 }],
+      name: "pl7.app/vdj/sequence",
+      ...(isSingleCell && { domain: { "pl7.app/vdj/scClonotypeChain/index": "primary" } }),
+    },
+  ]);
+  return columns?.flatMap((c) => sequenceColumnFacts(c.spec) ?? []);
+}
+
+/** Whether a dataset has both V and J gene columns on its key axis, as the workflow asks for them;
+ *  undefined while the pool is resolving. */
+function hasGenes(ctx: RenderCtxBase<unknown, BlockData>, ref: PlRef): boolean | undefined {
+  const hits = (gene: "VGene" | "JGene") =>
+    ctx.resultPool.getAnchoredPColumns({ main: ref }, [
+      {
+        axes: [{ anchor: "main", idx: 1 }],
+        name: "pl7.app/vdj/geneHit",
+        domain: { "pl7.app/vdj/reference": gene },
+      },
+    ]);
+  const v = hits("VGene");
+  const j = hits("JGene");
+  if (v === undefined || j === undefined) return undefined;
+  return v.length > 0 && j.length > 0;
 }
 
 const SELECT_DATASETS_HINT = "Select datasets";
@@ -148,6 +187,8 @@ export const blockDataModel = new DataModelBuilder({ kind })
     sequenceType: params?.sequenceType ?? "aminoacid",
     feature: params?.feature,
     useGeneMatching: params?.useGeneMatching ?? true,
+    matchingMode: params?.matchingMode,
+    identityThreshold: params?.identityThreshold,
     mem: params?.mem,
     cpu: params?.cpu,
     tableState: createPlDataTableStateV2(),
@@ -163,31 +204,17 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
     sequenceType: data.sequenceType,
     feature: data.feature,
     useGeneMatching: data.useGeneMatching,
+    matchingMode: data.matchingMode,
+    identityThreshold: data.identityThreshold,
     customBlockLabel: data.customBlockLabel,
     mem: data.mem,
     cpu: data.cpu,
   }))
 
-  .args<BlockArgs>((data) => {
-    if (data.targetRef === undefined) throw new Error("No target ref");
-    if (data.referenceRef === undefined) throw new Error("No reference ref");
-    if (data.feature === undefined) throw new Error("No feature");
+  .args<BlockArgs>(argsOf)
 
-    const targetFilter = filterIdOf(data.targetFilterRef);
-    const referenceFilter = filterIdOf(data.referenceFilterRef);
-    return {
-      targetRef: data.targetRef,
-      // Absent without a filter, so unfiltered args are unchanged.
-      ...(targetFilter !== undefined && { targetFilter }),
-      referenceRef: data.referenceRef,
-      ...(referenceFilter !== undefined && { referenceFilter }),
-      sequenceType: data.sequenceType,
-      feature: data.feature,
-      useGeneMatching: data.useGeneMatching,
-      mem: data.mem,
-      cpu: data.cpu,
-    };
-  })
+  // Run stays off while the pair cannot be matched; Settings shows the same reasons.
+  .argsIssues(argsIssuesOf)
 
   .output("targetOptions", (ctx) => datasetOptionsExcept(ctx, ctx.data.referenceRef))
 
@@ -198,59 +225,23 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
     const referenceRef = ctx.data.referenceRef;
     if (targetRef === undefined || referenceRef === undefined) return undefined;
 
-    const isTargetSingleCell =
-      ctx.resultPool.getPColumnSpecByRef(targetRef)?.axesSpec[1].name ===
-      "pl7.app/vdj/scClonotypeKey";
-    const isRefSingleCell =
-      ctx.resultPool.getPColumnSpecByRef(referenceRef)?.axesSpec[1].name ===
-      "pl7.app/vdj/scClonotypeKey";
-
-    const priority: Record<string, number> = { VDJRegion: 0, VDJRegionInFrame: 1, CDR3: 2 };
-
-    const featuresForAlphabet = (
-      alphabet: "nucleotide" | "aminoacid",
-    ): { label: string; value: string }[] | undefined => {
-      const targetDomain: Record<string, string> = { "pl7.app/alphabet": alphabet };
-      if (isTargetSingleCell) targetDomain["pl7.app/vdj/scClonotypeChain/index"] = "primary";
-
-      const refDomain: Record<string, string> = { "pl7.app/alphabet": alphabet };
-      if (isRefSingleCell) refDomain["pl7.app/vdj/scClonotypeChain/index"] = "primary";
-
-      const targetCols = ctx.resultPool.getAnchoredPColumns({ main: targetRef }, [
-        { name: "pl7.app/vdj/sequence", domain: targetDomain },
-      ]);
-      const refCols = ctx.resultPool.getAnchoredPColumns({ main: referenceRef }, [
-        { name: "pl7.app/vdj/sequence", domain: refDomain },
-      ]);
-      if (targetCols === undefined || refCols === undefined) return undefined;
-
-      const extractFeatures = (cols: typeof targetCols) => {
-        const features = new Set<string>();
-        for (const col of cols) {
-          const feature = col.spec?.domain?.["pl7.app/vdj/feature"];
-          if (feature) features.add(feature);
-        }
-        return features;
-      };
-
-      const targetFeatures = extractFeatures(targetCols);
-      const refFeatures = extractFeatures(refCols);
-      const intersection = [...targetFeatures].filter((f) => refFeatures.has(f));
-
-      intersection.sort((a, b) => {
-        const pa = priority[a] ?? 100;
-        const pb = priority[b] ?? 100;
-        if (pa !== pb) return pa - pb;
-        return a.localeCompare(b);
-      });
-
-      return intersection.map((f) => ({ label: f, value: f }));
-    };
+    const target = sequenceColumnsOf(ctx, targetRef);
+    const reference = sequenceColumnsOf(ctx, referenceRef);
+    const targetGenes = hasGenes(ctx, targetRef);
+    const referenceGenes = hasGenes(ctx, referenceRef);
+    if (
+      target === undefined ||
+      reference === undefined ||
+      targetGenes === undefined ||
+      referenceGenes === undefined
+    )
+      return undefined;
 
     return {
       forDatasets: datasetPairKey(targetRef, referenceRef),
-      nucleotide: featuresForAlphabet("nucleotide"),
-      aminoacid: featuresForAlphabet("aminoacid"),
+      nucleotide: sharedFeatures(target, reference, "nucleotide"),
+      aminoacid: sharedFeatures(target, reference, "aminoacid"),
+      genes: { target: targetGenes, reference: referenceGenes },
     };
   })
 
@@ -262,26 +253,11 @@ export const platforma = BlockModelV3.create({ dataModel: blockDataModel, kind }
 
   .output("matchStats", (ctx) => {
     const raw = ctx.outputs?.resolve("stats")?.getDataAsString?.();
-    if (!raw) return undefined;
-    const lines = raw.trim().split("\n");
-    if (lines.length < 2) return undefined;
-    const header = lines[0].split("\t");
-    const sideIdx = header.indexOf("side");
-    const matchedIdx = header.indexOf("matched");
-    const totalIdx = header.indexOf("total");
-    if (sideIdx < 0 || matchedIdx < 0 || totalIdx < 0) return undefined;
-    const result: Record<string, { matched: number; total: number; pct: string }> = {};
-    for (let i = 1; i < lines.length; i++) {
-      const cols = lines[i].split("\t");
-      const matched = parseInt(cols[matchedIdx], 10);
-      const total = parseInt(cols[totalIdx], 10);
-      result[cols[sideIdx]] = {
-        matched,
-        total,
-        pct: total > 0 ? ((matched / total) * 100).toFixed(1) : "0.0",
-      };
-    }
-    return result;
+    const stats = raw ? parseMatchStats(raw) : undefined;
+    // The args of the run that wrote the statistics: the settings may have changed since.
+    const ran = ctx.activeArgs;
+    if (stats === undefined || ran === undefined) return stats;
+    return { ...stats, ranOn: { feature: ran.feature, sequenceType: ran.sequenceType } };
   })
 
   .output("isRunning", (ctx) => ctx.outputs?.getIsReadyOrError() === false)
