@@ -95,3 +95,35 @@ export function geneNamesWarning(
   const none = shared.v === 0 && shared.j === 0 ? "V or J" : shared.v === 0 ? "V" : "J";
   return `The datasets share no ${none} gene name, so no clonotype can match with "Require matching V and J genes" on. One of them may name genes after its own reference library: turn the option off to match by sequence alone.`;
 }
+
+/** One side's line of the summary: matched of all and, after a search for close matches, how
+ *  many of the matched are identical. */
+export function sideSummary(side: SideStats): string {
+  const line = `${side.matched}/${side.total} (${side.pct}%) matched`;
+  return side.skipped !== undefined && side.exact !== undefined
+    ? `${line}, of them ${side.exact} exact`
+    : line;
+}
+
+/** The sequences a search for close matches skipped, per side: they could match only where
+ *  identical. Undefined when it skipped none, or there was no search. Chains without a sequence,
+ *  such as a missing secondary chain, are not worth a word. */
+export function skippedNotice(stats: MatchStats | undefined): string | undefined {
+  const sides = SIDE_NAMES.flatMap((name) => {
+    const skipped = stats?.[name].skipped;
+    if (skipped === undefined) return [];
+    const reasons = [
+      ...(skipped.letters > 0
+        ? [`${skipped.letters} with a letter other than a plain base or amino acid`]
+        : []),
+      ...(skipped.genes > 0 ? [`${skipped.genes} without a V or a J gene`] : []),
+    ];
+    return reasons.length === 0 ? [] : [`in the ${name}, ${reasons.join(" and ")}`];
+  });
+  if (sides.length === 0) return undefined;
+  return `Some sequences were not searched for close matches and match only where identical: ${sides.join("; ")}.`;
+}
+
+// Internals
+
+const SIDE_NAMES: readonly ("target" | "reference")[] = ["target", "reference"];

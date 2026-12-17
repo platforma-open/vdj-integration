@@ -34,7 +34,47 @@ export function identityIssue(identity: number): string | undefined {
   return `The identity of close matches must be between ${IDENTITY_RANGE.min} and ${IDENTITY_RANGE.max}.`;
 }
 
+/**
+ * What an identity allows, said for the settings: on a typical sequence of the region and, once
+ * a run has compared the target's sequences, on the shortest and the longest of them.
+ */
+export function budgetText(
+  identity: number,
+  feature: string,
+  alphabet: Alphabet,
+  compared?: { minLen?: number; maxLen?: number },
+): string {
+  const unit = alphabet === "nucleotide" ? "nt" : "aa";
+  const parts: string[] = [];
+  const typical = typicalLength(feature, alphabet);
+  if (typical !== undefined) {
+    const n = substitutionBudget(identity, typical);
+    parts.push(
+      n === 0
+        ? `No substitution on a typical ${feature} of ${typical} ${unit}: only identical sequences match.`
+        : `Up to ${plural(n, "substitution")} on a typical ${feature} of ${typical} ${unit}.`,
+    );
+  }
+  if (compared?.minLen !== undefined && compared.maxLen !== undefined) {
+    const low = substitutionBudget(identity, compared.minLen);
+    const high = substitutionBudget(identity, compared.maxLen);
+    const lengths =
+      compared.minLen === compared.maxLen
+        ? `${compared.minLen} ${unit}`
+        : `${compared.minLen}-${compared.maxLen} ${unit}`;
+    const budget = low === high ? `${low}` : `${low}-${high}`;
+    parts.push(
+      `The last run compared target sequences of ${lengths}: up to ${budget} substitutions.`,
+    );
+  }
+  return parts.join(" ");
+}
+
 // Internals
+
+function plural(n: number, word: string): string {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
 
 /** A region of unknown length gets the CDR3 value. */
 const FALLBACK_IDENTITY = 0.95;

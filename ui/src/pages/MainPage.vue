@@ -1,11 +1,17 @@
 <script setup lang="ts">
 import strings from "@milaboratories/strings";
+import type { MatchingMode } from "@platforma-open/milaboratories.vdj-integration.kind";
+import { IDENTITY_RANGE } from "@platforma-open/milaboratories.vdj-integration.kind";
 import {
+  budgetText,
   datasetPairKey,
+  defaultIdentity,
   defaultSubtitle,
   geneNamesWarning,
   pairFactsOf,
   pairIssues,
+  sideSummary,
+  skippedNotice,
 } from "@platforma-open/milaboratories.vdj-integration.model";
 import type { DatasetSelection, PlRef } from "@platforma-sdk/model";
 import { createDatasetSelection, createPrimaryRef } from "@platforma-sdk/model";
@@ -131,6 +137,32 @@ watch([detectSequenceTypeFor, () => JSON.stringify(currentOptionsByType.value ??
   detectSequenceTypeFor.value = undefined;
 });
 
+// Exact unless the user asks for close matches: blocks saved before the mode have none.
+const matchingMode = computed<MatchingMode>({
+  get: () => app.model.data.matchingMode ?? "exact",
+  set: (mode) => {
+    app.model.data.matchingMode = mode;
+  },
+});
+const matchingModeOptions = [
+  { label: "Identical", value: "exact" },
+  { label: "Allow substitutions", value: "fuzzy" },
+];
+
+// The identity the search will use: the user's, else the region's default.
+const identityDefault = computed(() =>
+  app.model.data.feature === undefined ? undefined : defaultIdentity(app.model.data.feature),
+);
+const identityBudget = computed(() => {
+  const { feature, sequenceType, identityThreshold } = app.model.data;
+  const identity = identityThreshold ?? identityDefault.value;
+  if (feature === undefined || identity === undefined) return undefined;
+  return budgetText(identity, feature, sequenceType, app.model.outputs.matchStats?.target);
+});
+
+// After a search for close matches: the sequences it skipped.
+const skipped = computed(() => skippedNotice(app.model.outputs.matchStats));
+
 const sequenceTypeOptions = [
   { label: "Amino acid", value: "aminoacid" },
   { label: "Nucleotide", value: "nucleotide" },
@@ -159,18 +191,13 @@ const tableSettings = usePlDataTableSettingsV2({
       v-if="app.model.outputs.matchStats"
       style="margin-bottom: 12px; font-size: 13px; opacity: 0.7"
     >
-      Target: {{ app.model.outputs.matchStats.target.matched }}/{{
-        app.model.outputs.matchStats.target.total
-      }}
-      ({{ app.model.outputs.matchStats.target.pct }}%) matched &nbsp;&middot;&nbsp; Reference:
-      {{ app.model.outputs.matchStats.reference.matched }}/{{
-        app.model.outputs.matchStats.reference.total
-      }}
-      ({{ app.model.outputs.matchStats.reference.pct }}%) matched
+      Target: {{ sideSummary(app.model.outputs.matchStats.target) }} &nbsp;&middot;&nbsp; Reference:
+      {{ sideSummary(app.model.outputs.matchStats.reference) }}
     </div>
     <PlAlert v-if="genesWarning" type="warn" style="margin-bottom: 12px">{{
       genesWarning
     }}</PlAlert>
+    <PlAlert v-if="skipped" type="info" style="margin-bottom: 12px">{{ skipped }}</PlAlert>
     <PlAgDataTableV2
       v-model="app.model.data.tableState"
       :settings="tableSettings"
@@ -223,7 +250,7 @@ const tableSettings = usePlDataTableSettingsV2({
         :disabled="!app.model.data.targetRef || !app.model.data.referenceRef"
       >
         <template #tooltip>
-          Rows match when this region's sequence is identical in both datasets; the rest of the
+          Rows match on this region's sequence, identical or close as set below; the rest of the
           molecule is not compared, so a match is not proof of the same molecule outside it.
           VDJRegion is most precise; CDR3 yields more matches at lower specificity. Only regions
           both datasets have appear here. Against a clone set numbered by a scheme, such as Clone
@@ -247,6 +274,41 @@ const tableSettings = usePlDataTableSettingsV2({
       <PlAlert v-for="message in issues?.genes ?? []" :key="message" type="warn">
         {{ message }}
       </PlAlert>
+      <PlBtnGroup
+        v-model="matchingMode"
+        label="Sequences match when"
+        :options="matchingModeOptions"
+        compact
+      >
+        <template #tooltip>
+          Identical: the region's sequence is the same letter for letter. Allow substitutions: it
+          may also differ in a few letters, up to the identity below, such as a read with a
+          base-call error. A close match may as well be a somatic mutant of the clone, a different
+          member of its family. Insertions and deletions are not searched for. Each match shows its
+          number of differences; 0 means the same sequence on this region, not outside it.
+        </template>
+      </PlBtnGroup>
+      <template v-if="matchingMode === 'fuzzy'">
+        <PlNumberField
+          v-model="app.model.data.identityThreshold"
+          label="Identity"
+          :placeholder="identityDefault === undefined ? '' : `${identityDefault} by default`"
+          :minValue="IDENTITY_RANGE.min"
+          :maxValue="IDENTITY_RANGE.max"
+          :step="0.01"
+          clearable
+        >
+          <template #tooltip>
+            The share of the region's letters that must agree, between {{ IDENTITY_RANGE.min }} and
+            {{ IDENTITY_RANGE.max }}; 1 lets only identical sequences match. The default lets one
+            substitution through on a typical length of the region (three on the whole domain).
+            Clear the field to use it.
+          </template>
+        </PlNumberField>
+        <div v-if="identityBudget" style="font-size: 13px; opacity: 0.7">
+          {{ identityBudget }}
+        </div>
+      </template>
       <PlAccordionSection label="Advanced Settings">
         <PlSectionSeparator>Resource Allocation</PlSectionSeparator>
         <PlNumberField

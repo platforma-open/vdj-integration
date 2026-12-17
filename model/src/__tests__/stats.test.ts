@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { geneNamesWarning, parseMatchStats } from "../stats";
+import { geneNamesWarning, parseMatchStats, sideSummary, skippedNotice } from "../stats";
 
 const tsv = (...lines: string[]) => lines.join("\n") + "\n";
 
@@ -73,5 +73,46 @@ describe("geneNamesWarning", () => {
     expect(geneNamesWarning(undefined, true)).toBeUndefined();
     const { sharedGenes: _, ...older } = stats(0, 0);
     expect(geneNamesWarning(older, true)).toBeUndefined();
+  });
+});
+
+describe("sideSummary", () => {
+  const side = { matched: 5, total: 6, pct: "83.3", exact: 4 };
+
+  test("adds the exact ones after a search for close matches", () => {
+    expect(sideSummary({ ...side, skipped: { empty: 0, letters: 0, genes: 0 } })).toBe(
+      "5/6 (83.3%) matched, of them 4 exact",
+    );
+  });
+
+  test("leaves them out of an exact run", () => {
+    expect(sideSummary(side)).toBe("5/6 (83.3%) matched");
+  });
+});
+
+describe("skippedNotice", () => {
+  const side = (skipped?: { empty: number; letters: number; genes: number }) => ({
+    matched: 0,
+    total: 1,
+    pct: "0.0",
+    ...(skipped !== undefined && { skipped }),
+  });
+
+  test("names each side and reason with skipped sequences", () => {
+    expect(
+      skippedNotice({
+        target: side({ empty: 3, letters: 2, genes: 1 }),
+        reference: side({ empty: 0, letters: 0, genes: 4 }),
+      }),
+    ).toBe(
+      "Some sequences were not searched for close matches and match only where identical: in the target, 2 with a letter other than a plain base or amino acid and 1 without a V or a J gene; in the reference, 4 without a V or a J gene.",
+    );
+  });
+
+  test("says nothing about empty chains alone, nor without a search", () => {
+    expect(
+      skippedNotice({ target: side({ empty: 3, letters: 0, genes: 0 }), reference: side() }),
+    ).toBeUndefined();
+    expect(skippedNotice({ target: side(), reference: side() })).toBeUndefined();
   });
 });

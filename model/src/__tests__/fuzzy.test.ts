@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { defaultIdentity, identityIssue, substitutionBudget, typicalLength } from "../fuzzy";
+import {
+  budgetText,
+  defaultIdentity,
+  identityIssue,
+  substitutionBudget,
+  typicalLength,
+} from "../fuzzy";
 
 describe("substitutionBudget", () => {
   // As mitool search-all counts it: floor((1 - identity) * length).
@@ -56,6 +62,32 @@ describe("identityIssue", () => {
   test.each([0.79, 1.01, 0, Number.NaN])("refuses %s", (identity) => {
     expect(identityIssue(identity)).toBe(
       "The identity of close matches must be between 0.8 and 1.",
+    );
+  });
+});
+
+describe("budgetText", () => {
+  test("says what the identity allows on a typical sequence of the region", () => {
+    expect(budgetText(0.95, "CDR3", "nucleotide")).toBe(
+      "Up to 1 substitution on a typical CDR3 of 39 nt.",
+    );
+    expect(budgetText(0.99, "VDJRegion", "nucleotide")).toBe(
+      "Up to 3 substitutions on a typical VDJRegion of 387 nt.",
+    );
+  });
+
+  test("warns when the identity allows nothing on the typical length", () => {
+    expect(budgetText(0.95, "CDR3", "aminoacid")).toBe(
+      "No substitution on a typical CDR3 of 13 aa: only identical sequences match.",
+    );
+  });
+
+  test("adds the lengths the last run compared", () => {
+    expect(budgetText(0.95, "CDR3", "nucleotide", { minLen: 36, maxLen: 72 })).toBe(
+      "Up to 1 substitution on a typical CDR3 of 39 nt. The last run compared target sequences of 36-72 nt: up to 1-3 substitutions.",
+    );
+    expect(budgetText(0.95, "CDR3Short", "nucleotide", { minLen: 40, maxLen: 40 })).toBe(
+      "The last run compared target sequences of 40 nt: up to 2 substitutions.",
     );
   });
 });
