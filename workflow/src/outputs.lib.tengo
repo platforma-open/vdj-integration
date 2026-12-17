@@ -3,6 +3,13 @@ json := import("json")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
 
+DISTANCE_DESCRIPTION := "Letters that differ between the clonotype's region and its best match's, after the borders are evened out. 0 is the same sequence on this region, not outside it. A close match can be a somatic mutant of the clone as well as a read with errors; insertions and deletions are not searched for."
+
+/** The name of the column of differences, without the side: "Differences in CDR3 nt". */
+distanceLabel := func(distance) {
+	return "Differences in " + distance.feature + " " + (distance.sequenceType == "nucleotide" ? "nt" : "aa")
+}
+
 /**
  * Import linker and match count TSVs into pFrames.
  *
@@ -14,9 +21,12 @@ pframes := import("@platforma-sdk/workflow-tengo:pframes")
  * @param cpu: cpu cores for conversions
  * @param subsets: map with keys target, reference: the column id of the subset each side ran
  *   on, undefined for full data
- * @return map with keys toReferencePf, toTargetPf, targetMatchCountPf, refMatchCountPf
+ * @param distance: undefined, or, when close matches were searched for, map with keys feature
+ *   and sequenceType: the region compared, for the columns of differences
+ * @return map with keys toReferencePf, toTargetPf, targetMatchCountPf, refMatchCountPf, and with
+ *   distance also distance, targetDistancePf, refDistancePf
  */
-importMatchResults := func(tsvFiles, targetAxisSpec, referenceAxisSpec, blockId, mem, cpu, subsets) {
+importMatchResults := func(tsvFiles, targetAxisSpec, referenceAxisSpec, blockId, mem, cpu, subsets, distance) {
 	defaultConvMem := mem
 	defaultConvCpu := cpu
 
@@ -165,12 +175,48 @@ importMatchResults := func(tsvFiles, targetAxisSpec, referenceAxisSpec, blockId,
 		partitionKeyLength: 0
 	}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
 
-	return {
+	// Differences from the best match, per side, in the match count files' editDistance column:
+	// imported on their own, so the frames above keep their columns.
+	distancePf := func(tsv, axisSpec, subset, side) {
+		domain := sideDomain(subset)
+		domain["pl7.app/vdj/feature"] = distance.feature
+		domain["pl7.app/alphabet"] = distance.sequenceType
+		return xsv.importFile(tsv, "tsv", {
+			axes: [{
+				column: "clonotypeKey",
+				spec: axisSpec
+			}],
+			columns: [{
+				column: "editDistance",
+				spec: {
+					name: "pl7.app/vdj/integration/editDistance",
+					valueType: "Int",
+					domain: domain,
+					annotations: {
+						"pl7.app/label": distanceLabel(distance) + " (" + side + ")",
+						"pl7.app/description": DISTANCE_DESCRIPTION,
+						"pl7.app/table/visibility": "default",
+						"pl7.app/table/orderPriority": "950"
+					}
+				}
+			}],
+			storageFormat: "Parquet",
+			partitionKeyLength: 0
+		}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+	}
+
+	res := {
 		toReferencePf: toReferencePf,
 		toTargetPf: toTargetPf,
 		targetMatchCountPf: targetMatchCountPf,
 		refMatchCountPf: refMatchCountPf
 	}
+	if !is_undefined(distance) {
+		res.distance = distance
+		res.targetDistancePf = distancePf(tsvFiles.targetMatchCountTsv, targetAxisSpec, subsets.target, "target")
+		res.refDistancePf = distancePf(tsvFiles.refMatchCountTsv, referenceAxisSpec, subsets.reference, "reference")
+	}
+	return res
 }
 
 /**
@@ -331,6 +377,33 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 		}
 	}
 
+	// Differences of the row's pair: the target's value, which is the distance to the reference
+	// on the row. The reference's value is the distance to its own best target, which can be
+	// another clonotype, so the table leaves it out.
+	if !is_undefined(matchResults.distance) {
+		distance := matchResults.distance
+		for _, v in matchResults.targetDistancePf {
+			resultsTableBuilder.addColumn(v, {header: "editDistance"})
+			importCols = append(importCols, {
+				column: "editDistance",
+				spec: {
+					name: "pl7.app/vdj/integration/editDistance",
+					valueType: "Int",
+					domain: {
+						"pl7.app/vdj/integration/blockId": blockId,
+						"pl7.app/vdj/feature": distance.feature,
+						"pl7.app/alphabet": distance.sequenceType
+					},
+					annotations: {
+						"pl7.app/label": distanceLabel(distance),
+						"pl7.app/description": DISTANCE_DESCRIPTION,
+						"pl7.app/table/orderPriority": "950"
+					}
+				}
+			})
+		}
+	}
+
 	resultsParquet := resultsTableBuilder.build()
 
 	// Import back with both axes so all columns share the same axis structure
@@ -363,6 +436,14 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 		for k, v in pf {
 			epf.add(k + string(i), v.spec, v.data)
 			i = i + 1
+		}
+	}
+	// Added after the loop under names of their own, so the names above do not shift.
+	if !is_undefined(matchResults.distance) {
+		for side, pf in { target: matchResults.targetDistancePf, reference: matchResults.refDistancePf } {
+			for _, v in pf {
+				epf.add(side + "EditDistance", v.spec, v.data)
+			}
 		}
 	}
 	epf = epf.build()

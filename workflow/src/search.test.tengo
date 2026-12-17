@@ -1,0 +1,29 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+search := import(":search")
+
+Test_groups_rows_by_length_and_by_genes_when_genes_must_match := func() {
+	test.isEqual(search.bucketBy(true), "vGene,jGene,len")
+	test.isEqual(search.bucketBy(false), "len")
+}
+
+Test_search_args_carry_the_identity_and_the_alphabet := func() {
+	test.isEqual(search.searchArgs(0.95, "nucleotide", true), [
+		"-a", "nt",
+		"-d", "db.tsv",
+		"-c", "sequence",
+		"--query-id-column", "clonotypeKey",
+		"--db-id-column", "clonotypeKey",
+		"--identity", "0.95",
+		"--hits-only",
+		"--bucket-by", "vGene,jGene,len"
+	])
+	args := search.searchArgs(1, "aminoacid", false)
+	test.isEqual([args[1], args[11], args[14]], ["aa", "1", "len"])
+}
+
+Test_search_resources_follow_the_region_unless_set := func() {
+	test.isEqual(search.resources("CDR3", undefined, undefined), { mem: "4GiB", cpu: 4 })
+	test.isEqual(search.resources("VDJRegion", undefined, undefined), { mem: "8GiB", cpu: 4 })
+	test.isEqual(search.resources("FR3", undefined, undefined), { mem: "8GiB", cpu: 4 })
+	test.isEqual(search.resources("CDR3", 16, 2), { mem: "16GiB", cpu: 2 })
+}

@@ -11,6 +11,7 @@
     "test": "pl-tengo test"
   },
   "dependencies": {
+    "@platforma-open/milaboratories.software-mitool": "catalog:",
     "@platforma-open/milaboratories.vdj-integration.software": "workspace:*",
     "@platforma-sdk/workflow-tengo": "catalog:"
   },

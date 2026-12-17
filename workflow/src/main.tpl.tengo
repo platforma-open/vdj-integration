@@ -7,6 +7,7 @@ json := import("json")
 borders := import(":borders")
 chains := import(":chains")
 outputs := import(":outputs")
+search := import(":search")
 subsetTable := import(":subset-table")
 
 wf.prepare(func(args) {
@@ -204,6 +205,68 @@ wf.body(func(args) {
 	refAbundanceTsvBuilder.add(refAbundanceCol, {header: "abundance"})
 	refAbundanceTsv := refAbundanceTsvBuilder.build()
 
+	// Each side's sequences are cut where the border rules say, before comparing.
+	trimArgs := []
+	for side in [["--target-trim", match.target.trim], ["--reference-trim", match.reference.trim]] {
+		trim := side[1]
+		if trim[0] != 0 || trim[1] != 0 {
+			trimArgs = append(trimArgs, side[0], string(trim[0]) + "," + string(trim[1]))
+		}
+	}
+
+	// Close matches: the preparation step writes the rows to compare, cut as above, and
+	// mitool search-all pairs those within the identity. Identical sequences are joined by
+	// the matching step itself, also the ones the preparation step skips.
+	pairs := undefined
+	if args.matchingMode == "fuzzy" {
+		prepareSw := assets.importSoftware("@platforma-open/milaboratories.vdj-integration.software:prepare-search")
+		prepareBuilder := exec.builder().
+			software(prepareSw).
+			mem(mem).
+			cpu(cpu).
+			addFile("target.tsv", targetTsv).
+			addFile("reference.tsv", refTsv).
+			arg("--target").arg("target.tsv").
+			arg("--reference").arg("reference.tsv").
+			arg("--alphabet").arg(args.sequenceType).
+			arg("--query").arg("query.tsv").
+			arg("--db").arg("db.tsv").
+			arg("--skipped").arg("skipped.tsv")
+		if !args.useGeneMatching {
+			prepareBuilder = prepareBuilder.arg("--no-gene-matching")
+		}
+		for a in trimArgs {
+			prepareBuilder = prepareBuilder.arg(a)
+		}
+		prepared := prepareBuilder.
+			saveFile("query.tsv").
+			saveFile("db.tsv").
+			saveFile("skipped.tsv").
+			run()
+
+		// memory-from-limits sizes the JVM heap from the memory requested here, not from the
+		// whole host.
+		mitoolSw := assets.importSoftware("@platforma-open/milaboratories.software-mitool:memory-from-limits")
+		searchResources := search.resources(args.feature, args.mem, args.cpu)
+		searchBuilder := exec.builder().
+			software(mitoolSw).
+			mem(searchResources.mem).
+			cpu(searchResources.cpu).
+			printErrStreamToStdout().
+			addFile("query.tsv", prepared.getFile("query.tsv")).
+			addFile("db.tsv", prepared.getFile("db.tsv")).
+			arg("search-all").arg("query.tsv").arg("pairs.tsv")
+		for a in search.searchArgs(args.identity, args.sequenceType, args.useGeneMatching) {
+			searchBuilder = searchBuilder.arg(a)
+		}
+		// Without a thread count mitool starts one per host core.
+		searched := searchBuilder.
+			arg("--threads").argExpr("{system.cpu}").
+			saveFile("pairs.tsv").
+			run()
+		pairs = { pairs: searched.getFile("pairs.tsv"), skipped: prepared.getFile("skipped.tsv") }
+	}
+
 	// Run Python matching
 	sw := assets.importSoftware("@platforma-open/milaboratories.vdj-integration.software:match-clonotypes")
 	pythonBuilder := exec.builder().
@@ -226,15 +289,15 @@ wf.body(func(args) {
 	if !args.useGeneMatching {
 		pythonBuilder = pythonBuilder.arg("--no-gene-matching")
 	}
-	// Each side's sequences are cut where the border rules say, before comparing.
-	trimArg := func(trim) {
-		return string(trim[0]) + "," + string(trim[1])
+	for a in trimArgs {
+		pythonBuilder = pythonBuilder.arg(a)
 	}
-	if match.target.trim[0] != 0 || match.target.trim[1] != 0 {
-		pythonBuilder = pythonBuilder.arg("--target-trim").arg(trimArg(match.target.trim))
-	}
-	if match.reference.trim[0] != 0 || match.reference.trim[1] != 0 {
-		pythonBuilder = pythonBuilder.arg("--reference-trim").arg(trimArg(match.reference.trim))
+	if !is_undefined(pairs) {
+		pythonBuilder = pythonBuilder.
+			addFile("pairs.tsv", pairs.pairs).
+			addFile("skipped.tsv", pairs.skipped).
+			arg("--pairs").arg("pairs.tsv").
+			arg("--skipped").arg("skipped.tsv")
 	}
 	python := pythonBuilder.
 		saveFile("toReference.tsv").
@@ -251,7 +314,8 @@ wf.body(func(args) {
 		targetMatchCountTsv: python.getFile("targetMatchCount.tsv"),
 		refMatchCountTsv: python.getFile("refMatchCount.tsv")
 	}, targetAxisSpec, referenceAxisSpec, blockId, mem, cpu,
-		{ target: args.targetFilter, reference: args.referenceFilter })
+		{ target: args.targetFilter, reference: args.referenceFilter },
+		is_undefined(pairs) ? undefined : { feature: args.feature, sequenceType: args.sequenceType })
 
 	// The columns of each side as the tables above hold them, chain by chain.
 	columnsOf := func(sideChains) {
