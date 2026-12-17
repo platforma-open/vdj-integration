@@ -27,20 +27,25 @@ def read(name: str) -> list[dict]:
         return list(csv.DictReader(f, delimiter="\t"))
 
 
-def rule(feature: str, alphabet: str) -> dict:
-    """The case for an IMGT plate set as target against a mixcr-clonotyping set."""
+PLATE_SIDE = {"numberingSchema": "imgt", "inFrame": False}
+MIXCR_SIDE = {"inFrame": True}
+
+
+def rule(feature: str, alphabet: str, plate_as: str = "target") -> dict:
+    """The case for an IMGT plate set against a mixcr-clonotyping set, the plate set being the
+    target or the reference."""
     text = CASES.read_text()
     start = text.index("CASES := json.decode(`") + len("CASES := json.decode(`")
     cases = json.loads(text[start : text.index("`)", start)])
+    sides = (PLATE_SIDE, MIXCR_SIDE) if plate_as == "target" else (MIXCR_SIDE, PLATE_SIDE)
     for case in cases:
         if (
-            case["target"] == {"numberingSchema": "imgt", "inFrame": False}
-            and case["reference"] == {"inFrame": True}
+            (case["target"], case["reference"]) == sides
             and case["feature"] == feature
             and case["alphabet"] == alphabet
         ):
             return case["expect"]
-    raise LookupError(f"no case for {feature} {alphabet}")
+    raise LookupError(f"no case for {feature} {alphabet} with the plate set as {plate_as}")
 
 
 def write(path: Path, header: list[str], rows: list[list]) -> str:
@@ -127,3 +132,51 @@ def test_whole_domain_pairs_every_full_chain_and_not_the_cut_one(tmp_path, monke
 
 def test_whole_domain_without_the_cut_pairs_nothing(tmp_path, monkeypatch):
     assert match(tmp_path, monkeypatch, "heavy", "VDJRegion", "nucleotide", trims=False) == {}
+
+
+def match_mixcr_as_target(tmp_path: Path, monkeypatch, chain: str, feature: str, alphabet: str) -> dict:
+    """As `match`, with MiXCR's clonotypes as the target and the plate clones as the reference: the
+    cut goes with the target. Returns the wells matched."""
+    expect = rule(feature, alphabet, plate_as="reference")
+    short, prefix = ALPHABETS[alphabet]
+    plate = read("clone_annotation_imgt.tsv")
+    mixcr = [r for r in read("mixcr_clonotyping.tsv") if r["chains"] == CHAINS[chain]]
+    plate_column = f"{chain}_{short}_{expect['reference']['feature']}"
+    mixcr_column = prefix + expect["target"]["feature"]
+    header = ["clonotypeKey", "sequence_0", "vGene_0", "jGene_0"]
+    argv = [
+        "match_clonotypes.py",
+        "--target",
+        write(tmp_path / "t.tsv", header, [[r["cloneId"], r[mixcr_column], r["bestVGene"], r["bestJGene"]] for r in mixcr]),
+        "--reference",
+        write(tmp_path / "r.tsv", header, [[r["variantKey"], r[plate_column], r[f"{chain}_vGene"], r[f"{chain}_jGene"]] for r in plate]),
+        "--target-abundance",
+        write(tmp_path / "ta.tsv", ["sampleId", "clonotypeKey", "abundance"], [["s", r["cloneId"], r["readCount"]] for r in mixcr]),
+        "--ref-abundance",
+        write(tmp_path / "ra.tsv", ["sampleId", "clonotypeKey", "abundance"], [["s", r["variantKey"], 1] for r in plate]),
+    ]
+    for name, flag in (
+        ("toReference", "--to-reference"),
+        ("toTarget", "--to-target"),
+        ("targetMatchCount", "--target-match-count"),
+        ("refMatchCount", "--ref-match-count"),
+        ("stats", "--stats"),
+    ):
+        argv += [flag, str(tmp_path / f"{name}.tsv")]
+    assert expect["reference"]["trim"] == [0, 0]
+    start, end = expect["target"]["trim"]
+    if (start, end) != (0, 0):
+        argv += ["--target-trim", f"{start},{end}"]
+    monkeypatch.setattr(sys, "argv", argv)
+    mc.main()
+
+    well = {r["variantKey"]: r["wells"] for r in plate}
+    with open(tmp_path / "toReference.tsv", newline="") as f:
+        return {well[r["referenceKey"]] for r in csv.DictReader(f, delimiter="\t")}
+
+
+@pytest.mark.parametrize("alphabet", ["nucleotide", "aminoacid"])
+def test_mixcr_as_target_is_cut_on_its_own_side(tmp_path, monkeypatch, alphabet):
+    assert match_mixcr_as_target(tmp_path, monkeypatch, "heavy", "CDR3", alphabet) == ALL_WELLS
+    assert match_mixcr_as_target(tmp_path, monkeypatch, "heavy", "VDJRegion", alphabet) == ALL_WELLS - {"P1 F01"}
+    assert match_mixcr_as_target(tmp_path, monkeypatch, "light", "VDJRegion", alphabet) == ALL_WELLS

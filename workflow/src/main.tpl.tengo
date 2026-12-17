@@ -196,13 +196,7 @@ wf.body(func(args) {
 	refAbundanceTsv := refAbundanceTsvBuilder.build()
 
 	// Each side's sequences are cut where the border rules say, before comparing.
-	trimArgs := []
-	for side in [["--target-trim", match.target.trim], ["--reference-trim", match.reference.trim]] {
-		trim := side[1]
-		if trim[0] != 0 || trim[1] != 0 {
-			trimArgs = append(trimArgs, side[0], string(trim[0]) + "," + string(trim[1]))
-		}
-	}
+	trimArgs := borders.trimArgs(match)
 
 	// Close matches: the preparation step writes the rows to compare, cut as above, and
 	// mitool search-all pairs those within the identity. Identical sequences are joined by

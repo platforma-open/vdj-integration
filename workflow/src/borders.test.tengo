@@ -30,6 +30,15 @@ CASES := json.decode(`[
 {"name": "imgt x amplicon, VDJRegion nt: hidden, the 3' end is the user's reference", "target": {"numberingSchema": "imgt", "inFrame": false}, "reference": {"inFrame": false}, "feature": "VDJRegion", "alphabet": "nucleotide", "expect": null},
 {"name": "imgt x amplicon, VDJRegion aa: hidden", "target": {"numberingSchema": "imgt", "inFrame": false}, "reference": {"inFrame": false}, "feature": "VDJRegion", "alphabet": "aminoacid", "expect": null},
 {"name": "clonotyping x imgt, CDR3 nt: the trim goes with the MiXCR side", "target": {"inFrame": true}, "reference": {"numberingSchema": "imgt", "inFrame": false}, "feature": "CDR3", "alphabet": "nucleotide", "expect": {"target": {"feature": "CDR3", "trim": [3, 3]}, "reference": {"feature": "CDR3", "trim": [0, 0]}}},
+{"name": "clonotyping x imgt, CDR3 aa: the trim goes with the MiXCR side", "target": {"inFrame": true}, "reference": {"numberingSchema": "imgt", "inFrame": false}, "feature": "CDR3", "alphabet": "aminoacid", "expect": {"target": {"feature": "CDR3", "trim": [1, 1]}, "reference": {"feature": "CDR3", "trim": [0, 0]}}},
+{"name": "clonotyping x imgt, VDJRegion nt: the MiXCR side loses its last base", "target": {"inFrame": true}, "reference": {"numberingSchema": "imgt", "inFrame": false}, "feature": "VDJRegion", "alphabet": "nucleotide", "expect": {"target": {"feature": "VDJRegion", "trim": [0, 1]}, "reference": {"feature": "VDJRegion", "trim": [0, 0]}}},
+{"name": "amplicon x imgt, CDR3 nt: the trim goes with the MiXCR side", "target": {"inFrame": false}, "reference": {"numberingSchema": "imgt", "inFrame": false}, "feature": "CDR3", "alphabet": "nucleotide", "expect": {"target": {"feature": "CDR3", "trim": [3, 3]}, "reference": {"feature": "CDR3", "trim": [0, 0]}}},
+{"name": "amplicon x imgt, VDJRegion nt: hidden", "target": {"inFrame": false}, "reference": {"numberingSchema": "imgt", "inFrame": false}, "feature": "VDJRegion", "alphabet": "nucleotide", "expect": null},
+{"name": "amplicon x imgt, FR1 aa: as is", "target": {"inFrame": false}, "reference": {"numberingSchema": "imgt", "inFrame": false}, "feature": "FR1", "alphabet": "aminoacid", "expect": {"target": {"feature": "FR1", "trim": [0, 0]}, "reference": {"feature": "FR1", "trim": [0, 0]}}},
+{"name": "chothia x clonotyping, VDJRegion aa: as under imgt", "target": {"numberingSchema": "chothia", "inFrame": false}, "reference": {"inFrame": true}, "feature": "VDJRegion", "alphabet": "aminoacid", "expect": {"target": {"feature": "VDJRegion", "trim": [0, 0]}, "reference": {"feature": "VDJRegionInFrame", "trim": [0, 0]}}},
+{"name": "imgt x kabat, VDJRegion nt: as is", "target": {"numberingSchema": "imgt", "inFrame": false}, "reference": {"numberingSchema": "kabat", "inFrame": false}, "feature": "VDJRegion", "alphabet": "nucleotide", "expect": {"target": {"feature": "VDJRegion", "trim": [0, 0]}, "reference": {"feature": "VDJRegion", "trim": [0, 0]}}},
+{"name": "a numbered side with an in-frame column x amplicon, VDJRegion nt: hidden, inFrame counts on the MiXCR side only", "target": {"numberingSchema": "imgt", "inFrame": true}, "reference": {"inFrame": false}, "feature": "VDJRegion", "alphabet": "nucleotide", "expect": null},
+{"name": "a numbered side with an in-frame column x amplicon, CDR3 nt", "target": {"numberingSchema": "imgt", "inFrame": true}, "reference": {"inFrame": false}, "feature": "CDR3", "alphabet": "nucleotide", "expect": {"target": {"feature": "CDR3", "trim": [0, 0]}, "reference": {"feature": "CDR3", "trim": [3, 3]}}},
 {"name": "clonotyping x imgt, VDJRegion aa", "target": {"inFrame": true}, "reference": {"numberingSchema": "imgt", "inFrame": false}, "feature": "VDJRegion", "alphabet": "aminoacid", "expect": {"target": {"feature": "VDJRegionInFrame", "trim": [0, 0]}, "reference": {"feature": "VDJRegion", "trim": [0, 0]}}},
 {"name": "kabat x clonotyping, CDR3 nt: hidden", "target": {"numberingSchema": "kabat", "inFrame": false}, "reference": {"inFrame": true}, "feature": "CDR3", "alphabet": "nucleotide", "expect": null},
 {"name": "kabat x clonotyping, FR1 aa: hidden", "target": {"numberingSchema": "kabat", "inFrame": false}, "reference": {"inFrame": true}, "feature": "FR1", "alphabet": "aminoacid", "expect": null},
@@ -141,4 +150,14 @@ Test_match_sides_blame_the_borders_only_when_both_sides_have_the_region := func(
 		{ match: { target: { feature: "VDJRegion", trim: [0, 0] }, reference: { feature: "VDJRegionInFrame", trim: [0, 0] } } },
 		borders.matchSides(PLATE, CLONOTYPING, "VDJRegion", "aminoacid"),
 		"a region the block evens out")
+}
+
+Test_trim_args_cut_each_side_as_matched := func() {
+	numbered := { numberingSchema: "imgt", inFrame: false }
+	clonotyping := { inFrame: true }
+	test.isEqual(["--reference-trim", "3,3"], borders.trimArgs(borders.regionMatch(numbered, clonotyping, "CDR3", "nucleotide")), "MiXCR as the reference")
+	test.isEqual(["--target-trim", "0,1"], borders.trimArgs(borders.regionMatch(clonotyping, numbered, "VDJRegion", "nucleotide")), "MiXCR as the target")
+	test.isEqual([], borders.trimArgs(borders.regionMatch(clonotyping, clonotyping, "CDR3", "nucleotide")), "nothing to cut")
+	both := { target: { feature: "FR4", trim: [3, 0] }, reference: { feature: "FR4", trim: [0, 1] } }
+	test.isEqual(["--target-trim", "3,0", "--reference-trim", "0,1"], borders.trimArgs(both), "both sides")
 }
