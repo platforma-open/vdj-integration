@@ -126,7 +126,6 @@ watch(datasetPair, (pair) => {
 watch([detectSequenceTypeFor, () => JSON.stringify(currentOptionsByType.value ?? null)], () => {
   const byType = currentOptionsByType.value;
   if (byType === undefined || byType.forDatasets !== detectSequenceTypeFor.value) return;
-  if (byType.nucleotide === undefined) return;
   if (byType.nucleotide.length > 0) app.model.data.sequenceType = "nucleotide";
   else if (byType.aminoacid.length > 0) app.model.data.sequenceType = "aminoacid";
   detectSequenceTypeFor.value = undefined;
