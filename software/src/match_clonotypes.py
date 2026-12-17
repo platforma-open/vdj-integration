@@ -82,21 +82,147 @@ def aggregate_abundance(path: str) -> pl.DataFrame:
     )
 
 
-def write_empty_outputs(args):
-    """Write empty output files when no matches are found."""
-    pl.DataFrame({"referenceKey": [], "targetKey": [], "link": []}).write_csv(args.to_reference, separator="\t")
-    pl.DataFrame({"targetKey": [], "referenceKey": [], "link": []}).write_csv(args.to_target, separator="\t")
-    pl.DataFrame({"clonotypeKey": [], "matchCount": [], "confidence": []}).write_csv(args.target_match_count, separator="\t")
-    pl.DataFrame({"clonotypeKey": [], "matchCount": [], "confidence": []}).write_csv(args.ref_match_count, separator="\t")
+def parse_trim(text: str) -> tuple[int, int]:
+    """`S,E`: how many characters to cut from the start and from the end of a sequence."""
+    parts = text.split(",")
+    if len(parts) != 2 or not all(p.strip().isdigit() for p in parts):
+        raise argparse.ArgumentTypeError(f"expected two non-negative integers S,E, got {text!r}")
+    return int(parts[0]), int(parts[1])
 
 
-def write_stats(path: str, target_total: int, target_matched: int, ref_total: int, ref_matched: int):
-    """Write match statistics TSV."""
-    pl.DataFrame({
-        "side": ["target", "reference"],
-        "matched": [target_matched, ref_matched],
-        "total": [target_total, ref_total]
-    }).write_csv(path, separator="\t")
+def trim_sequences(df: pl.DataFrame, trim: tuple[int, int] | None) -> tuple[pl.DataFrame, int]:
+    """Cut `trim` characters off both ends of each sequence before comparing.
+
+    A sequence with nothing left after the cut is dropped: as an empty string it would equal every
+    other emptied one. Returns the rows kept and the number dropped.
+    """
+    if trim is None:
+        return df, 0
+    start, end = trim
+    length = pl.col("sequence").str.len_chars()
+    kept = df.filter(length > start + end).with_columns(
+        pl.col("sequence").str.slice(start, length - start - end)
+    )
+    return kept, df.height - kept.height
+
+
+def exact_pairs(target_keyed: pl.DataFrame, ref_keyed: pl.DataFrame) -> pl.DataFrame:
+    """Clonotype pairs sharing a match key: any one chain in common links them."""
+    return target_keyed.select(["clonotypeKey", "match_key"]).join(
+        ref_keyed.select(["clonotypeKey", "match_key"]),
+        on="match_key",
+        suffix="_ref"
+    ).select([
+        pl.col("clonotypeKey").alias("targetKey"),
+        pl.col("clonotypeKey_ref").alias("referenceKey"),
+        pl.lit(0, dtype=pl.Int64).alias("editDistance"),
+        pl.lit(1.0, dtype=pl.Float64).alias("identity"),
+    ]).unique()
+
+
+# The pairs file: one row per pair of close sequences, as `mitool search-all` writes it, the query
+# from the target and the hit from the reference. Its column names, and what they become here.
+PAIRS_COLUMNS = {
+    "query_id": "targetKey",
+    "hit_id": "referenceKey",
+    "edit_distance": "editDistance",
+    "identity": "identity",
+}
+
+
+def read_pairs(path: str, target_keys: pl.Series, reference_keys: pl.Series) -> pl.DataFrame:
+    """Pairs from the file, keyed as the datasets are, for clonotypes both datasets have."""
+    by_name = {v: k for k, v in PAIRS_COLUMNS.items()}
+    pairs = pl.read_csv(
+        path,
+        separator="\t",
+        columns=list(PAIRS_COLUMNS),
+        schema_overrides={
+            by_name["targetKey"]: pl.Utf8,
+            by_name["referenceKey"]: pl.Utf8,
+            by_name["editDistance"]: pl.Int64,
+            by_name["identity"]: pl.Float64,
+        },
+    ).rename(PAIRS_COLUMNS)
+    return pairs.with_columns(
+        pl.col("targetKey").cast(target_keys.dtype),
+        pl.col("referenceKey").cast(reference_keys.dtype),
+    ).filter(
+        pl.col("targetKey").is_in(target_keys.implode()) & pl.col("referenceKey").is_in(reference_keys.implode())
+    )
+
+
+def candidate_pairs(*sources: pl.DataFrame) -> pl.DataFrame:
+    """One row per (targetKey, referenceKey): the fewest differences any source found for it."""
+    return pl.concat(sources).sort(
+        ["targetKey", "referenceKey", "editDistance", "identity"],
+        descending=[False, False, False, True],
+    ).group_by(["targetKey", "referenceKey"], maintain_order=True).first()
+
+
+def rank_candidates(candidates: pl.DataFrame, own: str, other: str) -> pl.DataFrame:
+    """Each `own` clonotype's candidates, best first: fewest differences, then the most abundant,
+    then by key, so that a tie always ends the same way. A candidate without abundance comes last."""
+    return candidates.sort(
+        [own, "editDistance", "abundance", other],
+        descending=[False, False, True, False],
+        nulls_last=True,
+    )
+
+
+def confidence(ranked: pl.DataFrame, own: str) -> pl.DataFrame:
+    """How far the best candidate stands out, per `own` clonotype.
+
+    The best candidate's abundance over the abundance of every candidate as close as it is, times
+    the best pair's identity. With exact matches alone every candidate is at distance 0 with
+    identity 1, so this is the best abundance over all candidates' abundance; a close match stays
+    under 1.0, which is kept for an exact and unique one.
+    """
+    closest = ranked.filter(pl.col("editDistance") == pl.col("editDistance").min().over(own))
+    return closest.group_by(own, maintain_order=True).agg(
+        (pl.col("abundance").first() / pl.col("abundance").sum() * pl.col("identity").first()).alias("confidence")
+    )
+
+
+def choose_best(candidates: pl.DataFrame, abundance: pl.DataFrame, own: str, other: str) -> pl.DataFrame:
+    """The best candidate of each `own` clonotype, ranked by the abundance of the `other` side:
+    `own`, `other`, `editDistance`, `matchCount` (all its candidates), `confidence`."""
+    ranked = rank_candidates(
+        candidates.join(
+            abundance.rename({"clonotypeKey": other, "totalAbundance": "abundance"}), on=other, how="left"
+        ),
+        own,
+        other,
+    )
+    best = ranked.group_by(own, maintain_order=True).agg(
+        pl.col(other).first(),
+        pl.col("editDistance").first(),
+        pl.col(other).count().alias("matchCount"),
+    )
+    return best.join(confidence(ranked, own), on=own)
+
+
+def write_links(best: pl.DataFrame, own: str, other: str, path: str):
+    """A linker file: one row per clonotype, its best candidate and the confidence as link."""
+    best.select([
+        pl.col(own),
+        pl.col(other),
+        pl.col("confidence").alias("link")
+    ]).sort(own, other).write_csv(path, separator="\t")
+
+
+def write_match_count(best: pl.DataFrame, own: str, path: str, extended: bool):
+    """Per matched clonotype: the number of candidates, the confidence and, in the extended output,
+    the differences from the best candidate."""
+    columns = ["clonotypeKey", "matchCount", "confidence"] + (["editDistance"] if extended else [])
+    best.rename({own: "clonotypeKey"}).select(columns).sort("clonotypeKey").write_csv(path, separator="\t")
+
+
+def write_stats(path: str, sides: list[dict], extended: bool):
+    """Per side: clonotypes matched and in total; in the extended output also those whose best
+    match is exact, and the sequences dropped by trimming."""
+    columns = ["side", "matched", "total"] + (["exact", "dropped"] if extended else [])
+    pl.DataFrame({column: [side[column] for side in sides] for column in columns}).write_csv(path, separator="\t")
 
 
 def parse_args():
@@ -111,120 +237,62 @@ def parse_args():
     parser.add_argument("--ref-match-count", required=True, help="Output path for reference match counts")
     parser.add_argument("--stats", required=True, help="Output path for match statistics")
     parser.add_argument("--no-gene-matching", action="store_true", help="Match by sequence only, ignoring V/J genes")
+    parser.add_argument("--pairs", help="TSV of close pairs to match on besides the identical sequences")
+    parser.add_argument("--target-trim", type=parse_trim, help="S,E: cut S characters from the start and E from the end of target sequences")
+    parser.add_argument("--reference-trim", type=parse_trim, help="S,E: as --target-trim, for the reference")
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
+    # Columns beyond those the block has always read appear only with the arguments that give them meaning.
+    extended = args.pairs is not None or args.target_trim is not None or args.reference_trim is not None
 
     target_df = read_tsv(args.target)
     ref_df = read_tsv(args.reference)
-
-    target_total_clonotypes = target_df["clonotypeKey"].n_unique()
-    ref_total_clonotypes = ref_df["clonotypeKey"].n_unique()
 
     # Read and aggregate abundance per clonotype (sum across samples)
     target_abundance = aggregate_abundance(args.target_abundance)
     ref_abundance = aggregate_abundance(args.ref_abundance)
 
-    # Melt per-chain columns into rows
-    target_melted = melt_chains(target_df, "target")
-    ref_melted = melt_chains(ref_df, "reference")
+    # Melt per-chain columns into rows, then trim them
+    target_melted, target_dropped = trim_sequences(melt_chains(target_df, "target"), args.target_trim)
+    ref_melted, ref_dropped = trim_sequences(melt_chains(ref_df, "reference"), args.reference_trim)
 
     # Build match keys
     use_genes = not args.no_gene_matching
     target_keyed = build_match_key(target_melted, use_genes)
     ref_keyed = build_match_key(ref_melted, use_genes)
 
-    # Join on match_key
-    pairs = target_keyed.select(["clonotypeKey", "match_key"]).join(
-        ref_keyed.select(["clonotypeKey", "match_key"]),
-        on="match_key",
-        suffix="_ref"
-    ).select([
-        pl.col("clonotypeKey").alias("targetKey"),
-        pl.col("clonotypeKey_ref").alias("referenceKey")
-    ]).unique().sort("targetKey", "referenceKey")
+    # Identical sequences always match; the pairs file adds close ones
+    sources = [exact_pairs(target_keyed, ref_keyed)]
+    if args.pairs is not None:
+        sources.append(read_pairs(args.pairs, target_df["clonotypeKey"], ref_df["clonotypeKey"]))
+    candidates = candidate_pairs(*sources)
 
-    if pairs.height == 0:
-        write_empty_outputs(args)
-        write_stats(args.stats, target_total_clonotypes, 0, ref_total_clonotypes, 0)
-        return
+    # Target -> reference ranks by reference abundance, and the other way round
+    target_best = choose_best(candidates, ref_abundance, "targetKey", "referenceKey")
+    ref_best = choose_best(candidates, target_abundance, "referenceKey", "targetKey")
 
-    # Match counts per side
-    target_counts = pairs.group_by("targetKey").agg(pl.col("referenceKey").count().alias("matchCount"))
-    ref_counts = pairs.group_by("referenceKey").agg(pl.col("targetKey").count().alias("matchCount"))
+    write_links(ref_best, "referenceKey", "targetKey", args.to_reference)
+    write_links(target_best, "targetKey", "referenceKey", args.to_target)
+    write_match_count(target_best, "targetKey", args.target_match_count, extended)
+    write_match_count(ref_best, "referenceKey", args.ref_match_count, extended)
 
-    # --- Target → Reference direction (use reference abundance to rank) ---
-    pairs_with_ref_abund = pairs.join(
-        ref_abundance.rename({"clonotypeKey": "referenceKey", "totalAbundance": "refAbundance"}),
-        on="referenceKey", how="left"
+    def side(name, df, best, dropped):
+        return {
+            "side": name,
+            "matched": best.height,
+            "total": df["clonotypeKey"].n_unique(),
+            "exact": best.filter(pl.col("editDistance") == 0).height,
+            "dropped": dropped,
+        }
+
+    write_stats(
+        args.stats,
+        [side("target", target_df, target_best, target_dropped), side("reference", ref_df, ref_best, ref_dropped)],
+        extended,
     )
-    # Best reference per target: highest abundance
-    target_best = pairs_with_ref_abund.sort("refAbundance", descending=True).group_by("targetKey").first()
-    # Confidence: best_abundance / sum(all candidate abundances)
-    target_abund_sum = pairs_with_ref_abund.group_by("targetKey").agg(
-        pl.col("refAbundance").sum().alias("sumRefAbundance")
-    )
-    target_best = target_best.join(target_abund_sum, on="targetKey")
-    target_best = target_best.with_columns(
-        (pl.col("refAbundance") / pl.col("sumRefAbundance")).alias("confidence")
-    )
-
-    # --- Reference → Target direction (use target abundance to rank) ---
-    pairs_with_target_abund = pairs.join(
-        target_abundance.rename({"clonotypeKey": "targetKey", "totalAbundance": "targetAbundance"}),
-        on="targetKey", how="left"
-    )
-    # Best target per reference: highest abundance
-    ref_best = pairs_with_target_abund.sort("targetAbundance", descending=True).group_by("referenceKey").first()
-    # Confidence: best_abundance / sum(all candidate abundances)
-    ref_abund_sum = pairs_with_target_abund.group_by("referenceKey").agg(
-        pl.col("targetAbundance").sum().alias("sumTargetAbundance")
-    )
-    ref_best = ref_best.join(ref_abund_sum, on="referenceKey")
-    ref_best = ref_best.with_columns(
-        (pl.col("targetAbundance") / pl.col("sumTargetAbundance")).alias("confidence")
-    )
-
-    # --- Write linker outputs (confidence as link value) ---
-
-    # toReference.tsv
-    to_reference = ref_best.select([
-        pl.col("referenceKey"),
-        pl.col("targetKey"),
-        pl.col("confidence").alias("link")
-    ]).sort("referenceKey", "targetKey")
-    to_reference.write_csv(args.to_reference, separator="\t")
-
-    # toTarget.tsv
-    to_target = target_best.select([
-        pl.col("targetKey"),
-        pl.col("referenceKey"),
-        pl.col("confidence").alias("link")
-    ]).sort("targetKey", "referenceKey")
-    to_target.write_csv(args.to_target, separator="\t")
-
-    # --- Write match count outputs ---
-
-    # targetMatchCount.tsv
-    target_match_count = target_counts.join(
-        target_best.select(["targetKey", "confidence"]), on="targetKey", how="left"
-    ).rename({"targetKey": "clonotypeKey"}).select(
-        ["clonotypeKey", "matchCount", "confidence"]
-    ).sort("clonotypeKey")
-    target_match_count.write_csv(args.target_match_count, separator="\t")
-
-    # refMatchCount.tsv
-    ref_match_count = ref_counts.join(
-        ref_best.select(["referenceKey", "confidence"]), on="referenceKey", how="left"
-    ).rename({"referenceKey": "clonotypeKey"}).select(
-        ["clonotypeKey", "matchCount", "confidence"]
-    ).sort("clonotypeKey")
-    ref_match_count.write_csv(args.ref_match_count, separator="\t")
-
-    # --- Write statistics ---
-    write_stats(args.stats, target_total_clonotypes, target_counts.height, ref_total_clonotypes, ref_counts.height)
 
 
 if __name__ == "__main__":

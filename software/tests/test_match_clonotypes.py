@@ -186,8 +186,9 @@ def test_no_match_writes_headers_only(tmp_path, monkeypatch):
     assert out["stats"] == tsv("side\tmatched\ttotal", "target\t0\t1", "reference\t0\t1")
 
 
-def test_a_candidate_without_abundance_wins_and_gets_no_confidence(tmp_path, monkeypatch):
-    # r1 has no abundance row. Sorting by abundance, descending, puts the null first.
+def test_a_candidate_without_abundance_comes_last(tmp_path, monkeypatch):
+    # r1 has no abundance row. It used to win, with an empty confidence: sorting by abundance,
+    # descending, put the null first.
     out = run(
         tmp_path,
         monkeypatch,
@@ -196,4 +197,179 @@ def test_a_candidate_without_abundance_wins_and_gets_no_confidence(tmp_path, mon
         target_abundance=abundance(("s1", "t1", 1)),
         ref_abundance=abundance(("s1", "r2", 5)),
     )
-    assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink", "t1\tr1\t")
+    assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink", "t1\tr2\t1.0")
+
+
+def test_a_tie_goes_to_the_smaller_key(tmp_path, monkeypatch):
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAA")],
+        reference=[chain("r2", "AAAA"), chain("r1", "AAAA")],
+        target_abundance=abundance(("s1", "t1", 1)),
+        ref_abundance=abundance(("s1", "r2", 5), ("s1", "r1", 5)),
+    )
+    assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink", "t1\tr1\t0.5")
+
+
+# Choosing the best candidate, both modes
+
+
+def candidates(*rows):
+    return pl.DataFrame(
+        rows,
+        schema={"targetKey": pl.Utf8, "referenceKey": pl.Utf8, "editDistance": pl.Int64, "identity": pl.Float64},
+        orient="row",
+    )
+
+
+def ref_abundance(*rows):
+    return pl.DataFrame(rows, schema={"clonotypeKey": pl.Utf8, "totalAbundance": pl.Int64}, orient="row")
+
+
+def test_fewer_differences_win_over_abundance():
+    best = mc.choose_best(
+        candidates(("t1", "rare", 0, 1.0), ("t1", "common", 1, 0.9)),
+        ref_abundance(("rare", 1), ("common", 1000)),
+        "targetKey",
+        "referenceKey",
+    )
+    assert best.select("referenceKey", "editDistance", "matchCount").rows() == [("rare", 0, 2)]
+
+
+def test_confidence_counts_only_candidates_as_close_as_the_best_and_scales_by_identity():
+    best = mc.choose_best(
+        candidates(("t1", "a", 1, 0.9), ("t1", "b", 1, 0.9), ("t1", "c", 2, 0.8)),
+        ref_abundance(("a", 30), ("b", 10), ("c", 1000)),
+        "targetKey",
+        "referenceKey",
+    )
+    assert best["referenceKey"].to_list() == ["a"]
+    assert best["confidence"].to_list() == [pytest.approx(30 / 40 * 0.9)]
+
+
+def test_confidence_of_exact_matches_is_best_over_all_candidates():
+    best = mc.choose_best(
+        candidates(("t1", "a", 0, 1.0), ("t1", "b", 0, 1.0)),
+        ref_abundance(("a", 3), ("b", 1)),
+        "targetKey",
+        "referenceKey",
+    )
+    assert best["confidence"].to_list() == [0.75]
+
+
+def test_a_pair_found_twice_keeps_its_fewest_differences():
+    merged = mc.candidate_pairs(
+        candidates(("t1", "r1", 0, 1.0)),
+        candidates(("t1", "r1", 2, 0.9), ("t1", "r2", 1, 0.95)),
+    )
+    assert merged.rows() == [("t1", "r1", 0, 1.0), ("t1", "r2", 1, 0.95)]
+
+
+# Trimming
+
+
+def test_trim_cuts_both_ends_and_drops_what_has_nothing_left():
+    df = pl.DataFrame({"clonotypeKey": ["c1", "c2", "c3"], "sequence": ["ABCDEFG", "ABC", "AB"]})
+    kept, dropped = mc.trim_sequences(df, (1, 2))
+    assert kept.rows() == [("c1", "BCDE")]
+    assert dropped == 2
+
+
+def test_trim_argument_takes_two_numbers():
+    assert mc.parse_trim("3,0") == (3, 0)
+    for bad in ("3", "3,-1", "a,1", "1,2,3"):
+        with pytest.raises(Exception):
+            mc.parse_trim(bad)
+
+
+def test_trimmed_sides_match_on_what_is_left(tmp_path, monkeypatch):
+    out = run(
+        tmp_path,
+        monkeypatch,
+        # The target carries one extra codon at each end.
+        target=[chain("t1", "TGTAAAACCCTGG"), chain("t2", "TG")],
+        reference=[chain("r1", "TAAAACCCT")],
+        target_abundance=abundance(("s1", "t1", 1), ("s1", "t2", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+        extra=["--target-trim", "3,3", "--reference-trim", "1,1"],
+    )
+    assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink", "t1\tr1\t1.0")
+    assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence\teditDistance", "t1\t1\t1.0\t0")
+    assert out["stats"] == tsv(
+        "side\tmatched\ttotal\texact\tdropped",
+        "target\t1\t2\t1\t1",
+        "reference\t1\t1\t1\t0",
+    )
+
+
+# Pairs from a file
+
+
+def write_pairs(path: Path, rows: list[tuple]) -> str:
+    pl.DataFrame(
+        [(q, "QSEQ", h, "HSEQ", d, i) for q, h, d, i in rows],
+        schema=["query_id", "query_seq", "hit_id", "hit_seq", "edit_distance", "identity"],
+        orient="row",
+    ).write_csv(path, separator="\t")
+    return str(path)
+
+
+def test_pairs_add_close_matches_to_the_exact_ones(tmp_path, monkeypatch):
+    pairs = write_pairs(
+        tmp_path / "pairs.tsv",
+        [
+            ("t1", "r2", 1, 0.9),  # t1 also matches r1 exactly: the exact one wins
+            ("t2", "r2", 1, 0.9),
+            ("t2", "r9", 0, 1.0),  # r9 is not in the reference: left out
+        ],
+    )
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAA"), chain("t2", "CCCC")],
+        reference=[chain("r1", "AAAA"), chain("r2", "AATA")],
+        target_abundance=abundance(("s1", "t1", 1), ("s1", "t2", 3)),
+        ref_abundance=abundance(("s1", "r1", 1), ("s1", "r2", 100)),
+        extra=["--pairs", pairs],
+    )
+    assert out["toTarget"] == tsv(
+        "targetKey\treferenceKey\tlink",
+        "t1\tr1\t1.0",
+        "t2\tr2\t0.9",
+    )
+    assert out["targetMatchCount"] == tsv(
+        "clonotypeKey\tmatchCount\tconfidence\teditDistance",
+        "t1\t2\t1.0\t0",
+        "t2\t1\t0.9\t1",
+    )
+    # r2 has two close targets: t2 is the more abundant.
+    assert out["refMatchCount"] == tsv(
+        "clonotypeKey\tmatchCount\tconfidence\teditDistance",
+        "r1\t1\t1.0\t0",
+        "r2\t2\t0.675\t1",
+    )
+    assert out["stats"] == tsv(
+        "side\tmatched\ttotal\texact\tdropped",
+        "target\t2\t2\t1\t0",
+        "reference\t2\t2\t1\t0",
+    )
+
+
+def test_pairs_without_any_match_still_write_every_column(tmp_path, monkeypatch):
+    out = run(
+        tmp_path,
+        monkeypatch,
+        target=[chain("t1", "AAAA")],
+        reference=[chain("r1", "CCCC")],
+        target_abundance=abundance(("s1", "t1", 1)),
+        ref_abundance=abundance(("s1", "r1", 1)),
+        extra=["--pairs", write_pairs(tmp_path / "pairs.tsv", [])],
+    )
+    assert out["toTarget"] == tsv("targetKey\treferenceKey\tlink")
+    assert out["targetMatchCount"] == tsv("clonotypeKey\tmatchCount\tconfidence\teditDistance")
+    assert out["stats"] == tsv(
+        "side\tmatched\ttotal\texact\tdropped",
+        "target\t0\t1\t0\t0",
+        "reference\t0\t1\t0\t0",
+    )
