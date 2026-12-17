@@ -152,22 +152,30 @@ def read_pairs(path: str, target_keys: pl.Series, reference_keys: pl.Series) -> 
     """Pairs from the file, keyed as the datasets are, for clonotypes both datasets have.
 
     The identity of a pair is 1 − differences / the longer sequence's length, as mitool counts it.
-    It is computed here: the file rounds it to four digits.
+    It is computed here: the file rounds it to four digits. The file is read in batches, so that
+    only the lengths of its sequences, not the sequences, are held for every pair; the keys are
+    checked by joins, which keep it in batches where `is_in` would not.
     """
-    pairs = pl.read_csv(
-        path,
-        separator="\t",
-        columns=list(PAIRS_COLUMNS),
-        schema_overrides={column: pl.Utf8 for column in PAIRS_COLUMNS} | {"edit_distance": pl.Int64},
-    ).rename(PAIRS_COLUMNS)
+    pairs = (
+        pl.scan_csv(
+            path,
+            separator="\t",
+            schema_overrides={column: pl.Utf8 for column in PAIRS_COLUMNS} | {"edit_distance": pl.Int64},
+        )
+        .select(list(PAIRS_COLUMNS))
+        .rename(PAIRS_COLUMNS)
+    )
     longer = pl.max_horizontal(pl.col("querySequence").str.len_chars(), pl.col("hitSequence").str.len_chars())
-    return pairs.select(
-        pl.col("targetKey").cast(target_keys.dtype),
-        pl.col("referenceKey").cast(reference_keys.dtype),
-        pl.col("editDistance"),
-        (1 - pl.col("editDistance") / longer).alias("identity"),
-    ).filter(
-        pl.col("targetKey").is_in(target_keys.implode()) & pl.col("referenceKey").is_in(reference_keys.implode())
+    return (
+        pairs.select(
+            pl.col("targetKey").cast(target_keys.dtype),
+            pl.col("referenceKey").cast(reference_keys.dtype),
+            pl.col("editDistance"),
+            (1 - pl.col("editDistance") / longer).alias("identity"),
+        )
+        .join(target_keys.to_frame("targetKey").lazy(), on="targetKey", how="semi")
+        .join(reference_keys.to_frame("referenceKey").lazy(), on="referenceKey", how="semi")
+        .collect(engine="streaming")
     )
 
 
