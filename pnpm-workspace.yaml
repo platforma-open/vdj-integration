@@ -22,7 +22,7 @@ catalog:
 
   "@platforma-open/milaboratories.runenv-python-3": 1.7.8
 
-  "turbo": 2.8.11
+  "turbo": ~2.11.10
 
   "shx": 0.4.0
   "@changesets/cli": 2.29.8
@@ -31,5 +31,32 @@ catalog:
   "@milaboratories/helpers": 1.15.0
   vitest: ~4.0.18
   typescript: ~5.9.3
+  cross-env: ~10.1.0
 allowBuilds:
   better-sqlite3: false
+  "@milaboratories/tengo-tester": false
+  esbuild: false
+  protobufjs: false
+  "@milaboratories/pframes-rs-node": true
+minimumReleaseAgeExclude:
+  - "@milaboratories/*"
+  - "@platforma-sdk/*"
+  - "@platforma-open/*"
+  - "@milaboratories-poc/*"
+  - "@rolldown/binding-android-arm-eabi@1.5.1"
+  - "@rolldown/binding-android-arm64@1.5.1"
+  - "@rolldown/binding-darwin-arm64@1.5.1"
+  - "@rolldown/binding-darwin-x64@1.5.1"
+  - "@rolldown/binding-freebsd-x64@1.5.1"
+  - "@rolldown/binding-linux-arm-gnueabihf@1.5.1"
+  - "@rolldown/binding-linux-arm64-gnu@1.5.1"
+  - "@rolldown/binding-linux-arm64-musl@1.5.1"
+  - "@rolldown/binding-linux-ppc64-gnu@1.5.1"
+  - "@rolldown/binding-linux-s390x-gnu@1.5.1"
+  - "@rolldown/binding-linux-x64-gnu@1.5.1"
+  - "@rolldown/binding-linux-x64-musl@1.5.1"
+  - "@rolldown/binding-openharmony-arm64@1.5.1"
+  - "@rolldown/binding-wasm32-wasi@1.5.1"
+  - "@rolldown/binding-win32-arm64-msvc@1.5.1"
+  - "@rolldown/binding-win32-x64-msvc@1.5.1"
+  - rolldown@1.5.1
