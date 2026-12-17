@@ -1,5 +1,6 @@
 ll := import("@platforma-sdk/workflow-tengo:ll")
 maps := import("@platforma-sdk/workflow-tengo:maps")
+slices := import("@platforma-sdk/workflow-tengo:slices")
 json := import("json")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
@@ -24,6 +25,71 @@ numberedColumns := func(frames) {
 	for frame in frames {
 		for k in maps.getKeys(frame) {
 			res = append(res, { name: k + string(len(res)), column: frame[k] })
+		}
+	}
+	return res
+}
+
+/**
+ * The columns of a frame, each under its own key, walked by sorted key. For a frame whose keys
+ * are its columns' headers: unlike `numberedColumns`, a column keeps its name when another column
+ * comes or goes.
+ *
+ * @return array of maps with keys name and column
+ */
+keyedColumns := func(frame) {
+	return slices.map(maps.getKeys(frame), func(k) { return { name: k, column: frame[k] } })
+}
+
+/** A column's label with the side it comes from: "Heavy CDR3 nt (target)". */
+sideLabel := func(col, side) {
+	annotations := is_undefined(col.spec.annotations) ? {} : col.spec.annotations
+	label := annotations["pl7.app/label"]
+	return (is_undefined(label) ? col.spec.name : label) + " (" + side + ")"
+}
+
+// The results table's columns of each side's chains, one per column of the side's list: the
+// header is the prefix and the column's position in its list, so headers are unique and do not
+// depend on anything but that list.
+CHAIN_COLUMNS := [
+	{ side: "target", list: "seqs", prefix: "targetSeq", name: "targetSequence", priority: "800" },
+	{ side: "target", list: "vGenes", prefix: "targetVGene", name: "targetVGene", priority: "700" },
+	{ side: "target", list: "jGenes", prefix: "targetJGene", name: "targetJGene", priority: "600" },
+	{ side: "reference", list: "seqs", prefix: "refSeq", name: "refSequence", priority: "500" },
+	{ side: "reference", list: "vGenes", prefix: "refVGene", name: "refVGene", priority: "400" },
+	{ side: "reference", list: "jGenes", prefix: "refJGene", name: "refJGene", priority: "300" }
+]
+
+/**
+ * The results table's columns of each side's chains: each with its source column and how it is
+ * imported back (header and spec).
+ *
+ * @param sides: map with keys target and reference, each a map with keys seqs, vGenes, jGenes
+ * @return array of maps with keys source and importCol
+ */
+chainImportColumns := func(sides, blockId) {
+	res := []
+	for c in CHAIN_COLUMNS {
+		for i, col in sides[c.side][c.list] {
+			res = append(res, {
+				source: col,
+				importCol: {
+					column: c.prefix + string(i),
+					allowNA: true,
+					spec: {
+						name: "pl7.app/vdj/integration/" + c.name,
+						valueType: col.spec.valueType,
+						domain: {
+							"pl7.app/vdj/integration/blockId": blockId,
+							"pl7.app/vdj/integration/index": string(i)
+						},
+						annotations: {
+							"pl7.app/label": sideLabel(col, c.side),
+							"pl7.app/table/orderPriority": c.priority
+						}
+					}
+				}
+			})
 		}
 	}
 	return res
@@ -274,47 +340,10 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 	// Track columns for reimport
 	importCols := []
 
-	// Helper: get label from column spec, with side suffix
-	colLabel := func(col, side) {
-		label := ""
-		if !is_undefined(col.spec.annotations) && !is_undefined(col.spec.annotations["pl7.app/label"]) {
-			label = col.spec.annotations["pl7.app/label"]
-		} else {
-			label = col.spec.name
-		}
-		return label + " (" + side + ")"
+	for c in chainImportColumns({ target: targetCols, reference: refCols }, blockId) {
+		resultsTableBuilder.addColumn(c.source, {header: c.importCol.column})
+		importCols = append(importCols, c.importCol)
 	}
-
-	// Helper: add columns to builder and importCols list
-	addCols := func(cols, prefix, colName, side, priority) {
-		for i, col in cols {
-			h := prefix + string(i)
-			resultsTableBuilder.addColumn(col, {header: h})
-			importCols = append(importCols, {
-				column: h,
-				allowNA: true,
-				spec: {
-					name: "pl7.app/vdj/integration/" + colName,
-					valueType: col.spec.valueType,
-					domain: {
-						"pl7.app/vdj/integration/blockId": blockId,
-						"pl7.app/vdj/integration/index": string(i)
-					},
-					annotations: {
-						"pl7.app/label": colLabel(col, side),
-						"pl7.app/table/orderPriority": priority
-					}
-				}
-			})
-		}
-	}
-
-	addCols(targetCols.seqs, "targetSeq", "targetSequence", "target", "800")
-	addCols(targetCols.vGenes, "targetVGene", "targetVGene", "target", "700")
-	addCols(targetCols.jGenes, "targetJGene", "targetJGene", "target", "600")
-	addCols(refCols.seqs, "refSeq", "refSequence", "reference", "500")
-	addCols(refCols.vGenes, "refVGene", "refVGene", "reference", "400")
-	addCols(refCols.jGenes, "refJGene", "refJGene", "reference", "300")
 
 	// Target match count & confidence
 	for _, v in targetMatchCountPf {
@@ -439,9 +468,11 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 		partitionKeyLength: 0
 	}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
 
-	// Rebuild as proper pFrame for export
+	// Rebuild as proper pFrame for export. The table keeps its state (visible, sorted and filtered
+	// columns) by column name, so each column is named by its header alone: names do not shift when
+	// the mode, the number of chains or the gene columns change.
 	resultsPf := pframes.pFrameBuilder()
-	for c in numberedColumns([importedResults]) {
+	for c in keyedColumns(importedResults) {
 		resultsPf.add(c.name, c.column.spec, c.column.data)
 	}
 	resultsPf = resultsPf.build()
@@ -469,6 +500,8 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 
 export ll.toStrict({
 	numberedColumns: numberedColumns,
+	keyedColumns: keyedColumns,
+	chainImportColumns: chainImportColumns,
 	importMatchResults: importMatchResults,
 	buildOutputPFrames: buildOutputPFrames
 })
