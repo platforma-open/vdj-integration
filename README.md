@@ -57,7 +57,7 @@ Against a clone set numbered by a scheme, such as Clone Annotation's, the block 
 
 ### What happens when a clonotype matches more than one candidate?
 
-The candidate with the fewest differences is selected, and among equally close ones the most abundant. The confidence score is the selected candidate's abundance over that of all equally close candidates, times the identity of the match, so it drops below 1.0 when the match was ambiguous or not identical. Filtering on confidence lets you keep only unambiguous matches when that matters.
+The candidate with the fewest differences is selected, and among equally close ones the most abundant. The confidence score is the selected candidate's abundance over that of all equally close candidates, times the identity of the match: 1 minus the differences over the length of the region compared. When a pair is found on more than one chain, the chain with the fewest differences gives the identity and, among chains with as few, the one with the higher identity, which is the longer one. So the score drops below 1.0 when the match was ambiguous or not identical. Filtering on confidence lets you keep only unambiguous matches when that matters.
 
 ### What should I do with the confidence score?
 

@@ -172,7 +172,9 @@ def read_pairs(path: str, target_keys: pl.Series, reference_keys: pl.Series) -> 
 
 
 def candidate_pairs(*sources: pl.DataFrame) -> pl.DataFrame:
-    """One row per (targetKey, referenceKey): the fewest differences any source found for it."""
+    """One row per (targetKey, referenceKey): the fewest differences any source found for it and,
+    among rows with as few, the highest identity. Two chains of a pair can each be found with one
+    difference; the longer chain has the higher identity, and its row is kept."""
     return pl.concat(sources).sort(
         ["targetKey", "referenceKey", "editDistance", "identity"],
         descending=[False, False, False, True],
