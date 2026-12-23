@@ -1,40 +1,68 @@
-// Tables restricted to an optional subset column (a `pl7.app/isSubset` column on the entity
-// axis, picked in PlDatasetSelector).
-pframes := import("@platforma-sdk/workflow-tengo:pframes")
+pt := import("@platforma-sdk/workflow-tengo:pt")
+units := import("@platforma-sdk/workflow-tengo:units")
 ll := import("@platforma-sdk/workflow-tengo:ll")
 
-// A TSV builder restricted to the rows of an optional subset column. Without one it is the
-// plain xsv builder. With one, every column added by add becomes its own primary carrying the
-// filter, full-joined: the rows are the union of the columns (a clonotype may lack a chain).
-newTableBuilder := func(filterColumn) {
-	if is_undefined(filterColumn) {
-		b := pframes.tsvFileBuilder()
-		return {
-			add: b.add,
-			setAxisHeader: b.setAxisHeader,
-			mem: b.mem,
-			cpu: b.cpu,
-			build: b.build
+// Formula sizing enables PTabler retries on supported queues. Keep a manual grant
+// below the SDK’s 2 GiB formula minimum explicit.
+tableWorkflow := func(mem, cpu, slope) {
+	w := pt.workflow().cpu(cpu)
+	if mem < 2 * units.GiB { return w.mem(mem) }
+	return w.memSlope(slope).memFloor(mem).memIntercept(mem)
+}
+
+newTableBuilder := func(filterColumn, mem, cpu, slope) {
+	entries := []
+	fields := []
+	headers := {}
+	return {
+		setAxisHeader: func(name, header) { headers[name] = header },
+		add: func(column, opts) {
+			if len(entries) == 0 {
+				for axis in column.spec.axesSpec {
+					fields = append(fields, pt.sc.axis(axis).alias(headers[axis.name]))
+				}
+			}
+			entry := pt.p.column(opts.header, column)
+			if !is_undefined(filterColumn) {
+				// Filter each primary before the full join so a missing chain never drops a row.
+				entry = pt.p.inner(entry, pt.p.column("filter_" + opts.header, filterColumn))
+			}
+			entries = append(entries, entry)
+			fields = append(fields, pt.col(opts.header))
+		},
+		build: func() {
+			w := tableWorkflow(mem, cpu, slope)
+			df := w.frame(len(entries) == 1 ? entries[0] : pt.p.full(entries...))
+			if is_undefined(filterColumn) {
+				// Match the plain TSV builder. The filtered builder leaves nulls unchanged.
+				df = df.select(pt.sc.numeric().fillNull(""), pt.sc.string().fillNull(""))
+			}
+			df.select(fields...).save("result.tsv")
+			return w.run().getFile("result.tsv")
 		}
 	}
-	tb := pframes.tableBuilder("tsv").setJoinMode("full")
-	nColumns := 0
+}
+
+// Keep exactly the matched pairs, including rows with a missing chain.
+newResultsBuilder := func(linkColumn, mem, cpu) {
+	link := pt.p.column("link", linkColumn)
+	axes := linkColumn.spec.axesSpec
+	fields := [pt.sc.axis(axes[0]).alias("refKey"), pt.sc.axis(axes[1]).alias("targetKey"), pt.col("link")]
+	entries := []
 	return {
-		add: func(column, opts) {
-			tb.addPrimary("col" + string(nColumns), {
-				__isPrimaryRef: "v1",
-				column: column,
-				filter: filterColumn
-			}, opts)
-			nColumns += 1
+		addColumn: func(column, header) {
+			entries = append(entries, pt.p.column(header, column))
+			fields = append(fields, pt.col(header))
 		},
-		setAxisHeader: func(matcher, header) { tb.setAxisHeader(matcher, header) },
-		mem: func(amount) { tb.mem(amount) },
-		cpu: func(amount) { tb.cpu(amount) },
-		build: func() { return tb.build() }
+		build: func() {
+			w := tableWorkflow(mem, cpu, 0)
+			w.frame(pt.p.outer(link, entries...)).select(fields...).save("result.parquet")
+			return w.run().getFile("result.parquet")
+		}
 	}
 }
 
 export ll.toStrict({
-	newTableBuilder: newTableBuilder
+	newTableBuilder: newTableBuilder,
+	newResultsBuilder: newResultsBuilder
 })

@@ -1,5 +1,7 @@
 wf := import("@platforma-sdk/workflow-tengo:workflow")
-exec := import("@platforma-sdk/workflow-tengo:exec")
+limits := import("@platforma-sdk/workflow-tengo:exec.limits")
+units := import("@platforma-sdk/workflow-tengo:units")
+resources := import(":resources")
 assets := import("@platforma-sdk/workflow-tengo:assets")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
 json := import("json")
@@ -106,10 +108,10 @@ wf.body(func(args) {
 	columns := args.columns
 
 	// Resource configuration
-	mem := "8GiB"
+	mem := 8 * units.GiB
 	cpu := 2
 	if !is_undefined(args.mem) {
-		mem = string(args.mem) + "GiB"
+		mem = int(args.mem * units.GiB)
 	}
 	if !is_undefined(args.cpu) {
 		cpu = args.cpu
@@ -133,9 +135,8 @@ wf.body(func(args) {
 	referenceFilterColumn := filterColumnOf(args.referenceFilter)
 
 	// Build target TSV
-	targetTsvBuilder := subsetTable.newTableBuilder(targetFilterColumn)
-	targetTsvBuilder.mem(mem)
-	targetTsvBuilder.cpu(cpu)
+	seqSlope := resources.sequenceSlope(args.feature, args.mem)
+	targetTsvBuilder := subsetTable.newTableBuilder(targetFilterColumn, mem, cpu, seqSlope)
 	targetTsvBuilder.setAxisHeader(targetAxisSpec.name, "clonotypeKey")
 
 	targetSeqs := columns.getColumns("targetSequences")
@@ -153,9 +154,7 @@ wf.body(func(args) {
 	targetTsv := targetTsvBuilder.build()
 
 	// Build reference TSV
-	refTsvBuilder := subsetTable.newTableBuilder(referenceFilterColumn)
-	refTsvBuilder.mem(mem)
-	refTsvBuilder.cpu(cpu)
+	refTsvBuilder := subsetTable.newTableBuilder(referenceFilterColumn, mem, cpu, seqSlope)
 	refTsvBuilder.setAxisHeader(referenceAxisSpec.name, "clonotypeKey")
 
 	refSeqs := columns.getColumns("refSequences")
@@ -174,18 +173,14 @@ wf.body(func(args) {
 
 	// Build abundance TSVs (sampleId + clonotypeKey + abundance)
 	targetAbundanceCol := columns.getColumn("targetAbundance")
-	targetAbundanceTsvBuilder := subsetTable.newTableBuilder(targetFilterColumn)
-	targetAbundanceTsvBuilder.mem(mem)
-	targetAbundanceTsvBuilder.cpu(cpu)
+	targetAbundanceTsvBuilder := subsetTable.newTableBuilder(targetFilterColumn, mem, cpu, 0)
 	targetAbundanceTsvBuilder.setAxisHeader(targetSpec.axesSpec[0].name, "sampleId")
 	targetAbundanceTsvBuilder.setAxisHeader(targetAxisSpec.name, "clonotypeKey")
 	targetAbundanceTsvBuilder.add(targetAbundanceCol, {header: "abundance"})
 	targetAbundanceTsv := targetAbundanceTsvBuilder.build()
 
 	refAbundanceCol := columns.getColumn("referenceAbundance")
-	refAbundanceTsvBuilder := subsetTable.newTableBuilder(referenceFilterColumn)
-	refAbundanceTsvBuilder.mem(mem)
-	refAbundanceTsvBuilder.cpu(cpu)
+	refAbundanceTsvBuilder := subsetTable.newTableBuilder(referenceFilterColumn, mem, cpu, 0)
 	refAbundanceTsvBuilder.setAxisHeader(referenceSpec.axesSpec[0].name, "sampleId")
 	refAbundanceTsvBuilder.setAxisHeader(referenceAxisSpec.name, "clonotypeKey")
 	refAbundanceTsvBuilder.add(refAbundanceCol, {header: "abundance"})
@@ -193,27 +188,41 @@ wf.body(func(args) {
 
 	// Run Python matching
 	sw := assets.importSoftware("@platforma-open/milaboratories.vdj-integration.software:match-clonotypes")
-	pythonBuilder := exec.builder().
-		software(sw).
-		mem(mem).
-		cpu(cpu).
-		addFile("target.tsv", targetTsv).
-		addFile("reference.tsv", refTsv).
+	// Both commands must use the same filtered files and matching rules.
+	command := func(ram) {
+		cmd := resources.command(limits.oomFallbacksSupported).
+			software(sw).
+			envWithVar("POLARS_MAX_THREADS", "{system.cpu}").
+			resources({ onCPU: { cpu: cpu, ram: ram } }).
+			addFile("target.tsv", targetTsv).
+			addFile("reference.tsv", refTsv).
+			arg("--target").arg("target.tsv").
+			arg("--reference").arg("reference.tsv")
+		if !args.useGeneMatching {
+			cmd.arg("--no-gene-matching")
+		}
+		return cmd
+	}
+
+	// Manual memory overrides skip the preflight entirely.
+	matchRam := mem
+	if is_undefined(args.mem) {
+		count := command(resources.countRam()).
+			arg("--count-pairs").
+			saveFileContent("pair-count.json").
+			run()
+		matchRam = resources.matchRam(count.metric("rawPairs", "pair-count.json"))
+	}
+	python := command(matchRam).
 		addFile("target_abundance.tsv", targetAbundanceTsv).
 		addFile("ref_abundance.tsv", refAbundanceTsv).
-		arg("--target").arg("target.tsv").
-		arg("--reference").arg("reference.tsv").
 		arg("--target-abundance").arg("target_abundance.tsv").
 		arg("--ref-abundance").arg("ref_abundance.tsv").
 		arg("--to-reference").arg("toReference.tsv").
 		arg("--to-target").arg("toTarget.tsv").
 		arg("--target-match-count").arg("targetMatchCount.tsv").
 		arg("--ref-match-count").arg("refMatchCount.tsv").
-		arg("--stats").arg("stats.tsv")
-	if !args.useGeneMatching {
-		pythonBuilder = pythonBuilder.arg("--no-gene-matching")
-	}
-	python := pythonBuilder.
+		arg("--stats").arg("stats.tsv").
 		saveFile("toReference.tsv").
 		saveFile("toTarget.tsv").
 		saveFile("targetMatchCount.tsv").
