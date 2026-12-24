@@ -47,6 +47,21 @@ class PairCountTests(unittest.TestCase):
         rows = pl.DataFrame({"clonotypeKey": range(70000), "sequence_0": "X"})
         rows.write_csv(self.target, separator="\t")
         self.assertEqual(matcher.count_pairs(self.target, self.target, False), 4_900_000_000)
+        result = subprocess.run(
+            [sys.executable, SRC / "match_clonotypes.py", "--count-pairs", "--no-gene-matching",
+             "--target", self.target, "--reference", self.target],
+            cwd=self.directory, capture_output=True, text=True,
+        )
+        metric = self.directory / "pair-count.json"
+        if pl.get_index_type() == pl.UInt32:
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("4,900,000,000", result.stderr)
+            self.assertIn("4,294,967,295", result.stderr)
+            self.assertIn("subset", result.stderr)
+            self.assertFalse(metric.exists())
+        else:
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(metric.read_text()), {"rawPairs": 4_900_000_000})
 
     def test_preflight_cli_and_missing_matching_arguments(self):
         self.target.write_text("clonotypeKey\tsequence_0\nt1\tX\n")

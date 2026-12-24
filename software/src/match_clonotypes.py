@@ -139,6 +139,14 @@ def main():
     use_genes = not args.no_gene_matching
     if args.count_pairs:
         pairs = count_pairs(args.target, args.reference, use_genes)
+        # The matcher materializes the entire join before removing duplicate pairs.
+        max_rows = pl.select(pl.get_index_type().max()).item()
+        if pairs > max_rows:
+            raise SystemExit(
+                f"Matching would produce {pairs:,} candidate pairs, exceeding the Polars "
+                f"limit of {max_rows:,} rows. Select a smaller subset of either dataset. "
+                "Increasing memory cannot raise this limit."
+            )
         with open("pair-count.json", "w") as output:
             json.dump({"rawPairs": pairs}, output)
         return
