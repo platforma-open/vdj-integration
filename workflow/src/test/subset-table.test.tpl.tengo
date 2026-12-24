@@ -1,0 +1,41 @@
+self := import("@platforma-sdk/workflow-tengo:tpl")
+file := import("@platforma-sdk/workflow-tengo:file")
+pf := import("@platforma-sdk/workflow-tengo:pframes")
+tables := import(":subset-table")
+units := import("@platforma-sdk/workflow-tengo:units")
+
+self.defineOutputs("plain", "filtered", "abundance", "results", "reference")
+self.body(func(inputs) {
+	col := func(id) { return { spec: inputs.specs[id], data: inputs[id] } }
+	sequence := func(filter) {
+		tb := tables.newTableBuilder(filter, 8 * units.GiB, 2, 0)
+		tb.setAxisHeader("target", "clonotypeKey")
+		tb.add(col("first"), {header: "sequence_0"})
+		tb.add(col("second"), {header: "sequence_1"})
+		return file.exportFile(tb.build())
+	}
+
+	abundance := tables.newTableBuilder(col("subset"), units.GiB, 1, 0)
+	abundance.setAxisHeader("sample", "sampleId")
+	abundance.setAxisHeader("target", "clonotypeKey")
+	abundance.add(col("counts"), {header: "abundance"})
+
+	// Compare the sparse two-axis results with the previous SDK builder.
+	results := tables.newResultsBuilder(col("link"), 8 * units.GiB, 2)
+	ref := pf.tableBuilder("parquet").setColumnJoin("left").cpu(2).mem("8GiB")
+	ref.setAxisHeader("target", "targetKey")
+	ref.setAxisHeader("reference", "refKey")
+	ref.addPrimary("link", col("link"), {header: "link"})
+	for id in ["first", "second", "refSeq"] {
+		results.addColumn(col(id), id)
+		ref.addColumn(col(id), {header: id})
+	}
+
+	return {
+		plain: sequence(undefined),
+		filtered: sequence(col("subset")),
+		abundance: file.exportFile(abundance.build()),
+		results: file.exportFile(results.build()),
+		reference: file.exportFile(ref.build())
+	}
+})

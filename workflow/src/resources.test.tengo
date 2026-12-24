@@ -1,0 +1,56 @@
+test := import("@platforma-sdk/workflow-tengo:test")
+units := import("@platforma-sdk/workflow-tengo:units")
+f := import("@platforma-sdk/workflow-tengo:exec.formula")
+fallback := import("@platforma-sdk/workflow-tengo:exec.fallback")
+resources := import(":resources")
+
+TestSizing := func() {
+	files := ["target.tsv", "reference.tsv"]
+	count := resources.countRam()
+	evaluate := func(request, bytes) {
+		ast := f.resolveAst(request, {}, files)
+		return f.evaluateResource(ast, {size: func(names) {
+			test.isEqual(len(files), len(names))
+			return bytes
+		}}, "ram")
+	}
+	test.isEqual(2 * units.GiB, evaluate(count, 100))
+	test.isEqual(20 * units.GiB, evaluate(count, units.GiB))
+	test.isEqual(8 * units.GiB, f.fallbackOf(count))
+
+	files = append(files, "target_abundance.tsv", "ref_abundance.tsv")
+	match := func(pairs, bytes) {
+		return evaluate(resources.matchRam(f.const(pairs)), bytes)
+	}
+	test.isEqual(8 * units.GiB, match(0, 200))
+	test.isEqual(12 * units.GiB + 896, match(1, units.GiB))
+	// Identical file sizes can give very different join sizes.
+	test.isEqual(8 * units.GiB, match(263953, 238148632))
+	test.isEqual(12 * 238148632 + 896 * 1311599744, match(1311599744, 238148632))
+}
+
+TestRetryRequests := func() {
+	for enabled in [false, true] {
+		for ram in [resources.countRam(), resources.matchRam(f.const(100)), units.GiB] {
+			cmd := resources.command(func(queue) {
+				test.isEqual("heavy", queue)
+				return enabled
+			}).resources({onCPU: {cpu: 2, ram: ram}})
+			first := fallback.ramBytes(cmd._ramRequest())
+			for multiplier in (enabled ? [2, 4] : []) {
+				cmd = cmd._fallbackEntries().OOM[0].builder
+				test.isEqual(first * multiplier, fallback.ramBytes(cmd._ramRequest()))
+			}
+			test.isTrue(is_undefined(cmd._fallbackEntries()))
+		}
+	}
+}
+
+TestSequenceExports := func() {
+	test.isEqual(0, resources.sequenceSlope("CDR3", undefined))
+	for feature in ["VDJRegion", "VDJRegionInFrame"] {
+		test.isEqual(0, resources.sequenceSlope(feature, 5))
+		slope := resources.sequenceSlope(feature, undefined)
+		test.isTrue(8 * units.GiB + slope * 230156744 > 2 * 17 * units.GiB)
+	}
+}

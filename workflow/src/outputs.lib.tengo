@@ -2,6 +2,13 @@ ll := import("@platforma-sdk/workflow-tengo:ll")
 json := import("json")
 xsv := import("@platforma-sdk/workflow-tengo:pframes.xsv")
 pframes := import("@platforma-sdk/workflow-tengo:pframes")
+units := import("@platforma-sdk/workflow-tengo:units")
+tables := import(":subset-table")
+
+importOptions := func(mem, cpu) {
+	if mem < 2 * units.GiB { return { splitDataAndSpec: true, cpu: cpu, mem: mem } }
+	return { splitDataAndSpec: true, cpu: cpu, memSlope: 0, memFloor: mem, memIntercept: mem }
+}
 
 /**
  * Import linker and match count TSVs into pFrames.
@@ -10,16 +17,13 @@ pframes := import("@platforma-sdk/workflow-tengo:pframes")
  * @param targetAxisSpec: axis spec for target clonotype key
  * @param referenceAxisSpec: axis spec for reference clonotype key
  * @param blockId: string block id for domain tagging
- * @param mem: memory string for conversions (e.g., "8GiB")
+ * @param mem: memory in bytes
  * @param cpu: cpu cores for conversions
  * @param subsets: map with keys target, reference: the column id of the subset each side ran
  *   on, undefined for full data
  * @return map with keys toReferencePf, toTargetPf, targetMatchCountPf, refMatchCountPf
  */
 importMatchResults := func(tsvFiles, targetAxisSpec, referenceAxisSpec, blockId, mem, cpu, subsets) {
-	defaultConvMem := mem
-	defaultConvCpu := cpu
-
 	// Domain of one side's per-clonotype columns. A side run on a subset says so: its values
 	// cover only the subset's clonotypes.
 	sideDomain := func(subset) {
@@ -60,7 +64,7 @@ importMatchResults := func(tsvFiles, targetAxisSpec, referenceAxisSpec, blockId,
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-	}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+	}, importOptions(mem, cpu))
 
 	// Import toTarget linker: targetAxis -> referenceAxis
 	toTargetPf := xsv.importFile(tsvFiles.toTargetTsv, "tsv", {
@@ -91,7 +95,7 @@ importMatchResults := func(tsvFiles, targetAxisSpec, referenceAxisSpec, blockId,
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-	}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+	}, importOptions(mem, cpu))
 
 	// Import target match count
 	targetMatchCountPf := xsv.importFile(tsvFiles.targetMatchCountTsv, "tsv", {
@@ -127,7 +131,7 @@ importMatchResults := func(tsvFiles, targetAxisSpec, referenceAxisSpec, blockId,
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-	}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+	}, importOptions(mem, cpu))
 
 	// Import reference match count
 	refMatchCountPf := xsv.importFile(tsvFiles.refMatchCountTsv, "tsv", {
@@ -163,7 +167,7 @@ importMatchResults := func(tsvFiles, targetAxisSpec, referenceAxisSpec, blockId,
 		}],
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-	}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+	}, importOptions(mem, cpu))
 
 	return {
 		toReferencePf: toReferencePf,
@@ -182,29 +186,16 @@ importMatchResults := func(tsvFiles, targetAxisSpec, referenceAxisSpec, blockId,
  * @param targetAxisSpec: axis spec for target clonotype key
  * @param referenceAxisSpec: axis spec for reference clonotype key
  * @param blockId: string block id for domain tagging
- * @param mem: memory string (e.g., "32GiB")
+ * @param mem: memory in bytes
  * @param cpu: cpu cores
  * @return map with keys resultsPf, exportPf
  */
 buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, referenceAxisSpec, blockId, mem, cpu) {
-	defaultConvMem := mem
-	defaultConvCpu := cpu
-
 	toTargetPf := matchResults.toTargetPf
 	targetMatchCountPf := matchResults.targetMatchCountPf
 	refMatchCountPf := matchResults.refMatchCountPf
 
-	// -- Build flat joined parquet for the UI results table --
-	resultsTableBuilder := pframes.tableBuilder("parquet").setColumnJoin("left")
-	resultsTableBuilder.mem(mem)
-	resultsTableBuilder.cpu(cpu)
-	resultsTableBuilder.setAxisHeader(targetAxisSpec.name, "targetKey")
-	resultsTableBuilder.setAxisHeader(referenceAxisSpec.name, "refKey")
-
-	// One row per match; a clonotype missing a chain leaves its cells empty instead of dropping the row
-	for _, v in toTargetPf {
-		resultsTableBuilder.addPrimary("link", v, {header: "link"})
-	}
+	results := tables.newResultsBuilder(toTargetPf.link, mem, cpu)
 
 	// Track columns for reimport
 	importCols := []
@@ -224,7 +215,7 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 	addCols := func(cols, prefix, colName, side, priority) {
 		for i, col in cols {
 			h := prefix + string(i)
-			resultsTableBuilder.addColumn(col, {header: h})
+			results.addColumn(col, h)
 			importCols = append(importCols, {
 				column: h,
 				allowNA: true,
@@ -254,7 +245,7 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 	// Target match count & confidence
 	for _, v in targetMatchCountPf {
 		if v.spec.name == "pl7.app/vdj/integration/matchCount" {
-			resultsTableBuilder.addColumn(v, {header: "targetMatchCount"})
+			results.addColumn(v, "targetMatchCount")
 			importCols = append(importCols, {
 				column: "targetMatchCount",
 				spec: {
@@ -271,7 +262,7 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 				}
 			})
 		} else if v.spec.name == "pl7.app/vdj/integration/confidence" {
-			resultsTableBuilder.addColumn(v, {header: "targetConfidence"})
+			results.addColumn(v, "targetConfidence")
 			importCols = append(importCols, {
 				column: "targetConfidence",
 				spec: {
@@ -294,7 +285,7 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 	// Reference match count & confidence
 	for _, v in refMatchCountPf {
 		if v.spec.name == "pl7.app/vdj/integration/matchCount" {
-			resultsTableBuilder.addColumn(v, {header: "refMatchCount"})
+			results.addColumn(v, "refMatchCount")
 			importCols = append(importCols, {
 				column: "refMatchCount",
 				spec: {
@@ -311,7 +302,7 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 				}
 			})
 		} else if v.spec.name == "pl7.app/vdj/integration/confidence" {
-			resultsTableBuilder.addColumn(v, {header: "refConfidence"})
+			results.addColumn(v, "refConfidence")
 			importCols = append(importCols, {
 				column: "refConfidence",
 				spec: {
@@ -331,7 +322,7 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 		}
 	}
 
-	resultsParquet := resultsTableBuilder.build()
+	resultsParquet := results.build()
 
 	// Import back with both axes so all columns share the same axis structure
 	importedResults := xsv.importFile(resultsParquet, "parquet", {
@@ -345,7 +336,7 @@ buildOutputPFrames := func(matchResults, targetCols, refCols, targetAxisSpec, re
 		columns: importCols,
 		storageFormat: "Parquet",
 		partitionKeyLength: 0
-	}, {splitDataAndSpec: true, cpu: defaultConvCpu, mem: defaultConvMem})
+	}, importOptions(mem, cpu))
 
 	// Rebuild as proper pFrame for export
 	resultsPf := pframes.pFrameBuilder()

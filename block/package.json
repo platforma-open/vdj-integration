@@ -50,7 +50,7 @@
       "support": "mailto:support@milaboratories.com",
       "description": "Matches clonotypes between two VDJ datasets to bring reference properties (paired chains, liabilities) onto the matched clonotypes.",
       "longDescription": "file:../docs/description.md",
-      "changelog": "file:../CHANGELOG.md",
+      "changelog": "file:CHANGELOG.md",
       "tags": [
         "vdj",
         "integration",

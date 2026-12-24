@@ -1,4 +1,5 @@
 import argparse
+import json
 import re
 import polars as pl
 
@@ -74,6 +75,20 @@ def build_match_key(df: pl.DataFrame, use_gene_matching: bool = True) -> pl.Data
     return df
 
 
+def count_pairs(target: str, reference: str, use_genes: bool) -> int:
+    """Count rows in the inner join before deduplicating multi-chain matches."""
+    def frequencies(path: str, side: str) -> pl.DataFrame:
+        melted = melt_chains(read_tsv(path), side)
+        keyed = build_match_key(melted, use_genes)
+        return keyed.group_by("match_key").len(name=side)
+
+    left = frequencies(target, "target")
+    right = frequencies(reference, "reference")
+    # A single shared key can produce more pairs than fit in a UInt32.
+    pairs = pl.col("target").cast(pl.UInt64) * pl.col("reference")
+    return left.join(right, on="match_key").select(pairs.sum()).item()
+
+
 def aggregate_abundance(path: str) -> pl.DataFrame:
     """Read per-sample abundance TSV and sum across samples per clonotype."""
     df = read_tsv(path)
@@ -100,22 +115,41 @@ def write_stats(path: str, target_total: int, target_matched: int, ref_total: in
 
 
 def parse_args():
-    parser = argparse.ArgumentParser()
+    mode = argparse.ArgumentParser(add_help=False)
+    mode.add_argument("--count-pairs", action="store_true", help="Only write the raw join size to pair-count.json")
+    args, _ = mode.parse_known_args()
+    matching = not args.count_pairs
+
+    parser = argparse.ArgumentParser(parents=[mode])
     parser.add_argument("--target", required=True, help="Path to target TSV")
     parser.add_argument("--reference", required=True, help="Path to reference TSV")
-    parser.add_argument("--target-abundance", required=True, help="Path to target abundance TSV")
-    parser.add_argument("--ref-abundance", required=True, help="Path to reference abundance TSV")
-    parser.add_argument("--to-reference", required=True, help="Output path for toReference linker")
-    parser.add_argument("--to-target", required=True, help="Output path for toTarget linker")
-    parser.add_argument("--target-match-count", required=True, help="Output path for target match counts")
-    parser.add_argument("--ref-match-count", required=True, help="Output path for reference match counts")
-    parser.add_argument("--stats", required=True, help="Output path for match statistics")
+    parser.add_argument("--target-abundance", required=matching, help="Path to target abundance TSV")
+    parser.add_argument("--ref-abundance", required=matching, help="Path to reference abundance TSV")
+    parser.add_argument("--to-reference", required=matching, help="Output path for toReference linker")
+    parser.add_argument("--to-target", required=matching, help="Output path for toTarget linker")
+    parser.add_argument("--target-match-count", required=matching, help="Output path for target match counts")
+    parser.add_argument("--ref-match-count", required=matching, help="Output path for reference match counts")
+    parser.add_argument("--stats", required=matching, help="Output path for match statistics")
     parser.add_argument("--no-gene-matching", action="store_true", help="Match by sequence only, ignoring V/J genes")
     return parser.parse_args()
 
 
 def main():
     args = parse_args()
+    use_genes = not args.no_gene_matching
+    if args.count_pairs:
+        pairs = count_pairs(args.target, args.reference, use_genes)
+        # The matcher materializes the entire join before removing duplicate pairs.
+        max_rows = pl.select(pl.get_index_type().max()).item()
+        if pairs > max_rows:
+            raise SystemExit(
+                f"Matching would produce {pairs:,} candidate pairs, exceeding the Polars "
+                f"limit of {max_rows:,} rows. Select a smaller subset of either dataset. "
+                "Increasing memory cannot raise this limit."
+            )
+        with open("pair-count.json", "w") as output:
+            json.dump({"rawPairs": pairs}, output)
+        return
 
     target_df = read_tsv(args.target)
     ref_df = read_tsv(args.reference)
@@ -132,7 +166,6 @@ def main():
     ref_melted = melt_chains(ref_df, "reference")
 
     # Build match keys
-    use_genes = not args.no_gene_matching
     target_keyed = build_match_key(target_melted, use_genes)
     ref_keyed = build_match_key(ref_melted, use_genes)
 

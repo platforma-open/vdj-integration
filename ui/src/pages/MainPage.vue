@@ -227,7 +227,10 @@ const tableSettings = usePlDataTableSettingsV2({
           :step="1"
           :maxValue="1012"
         >
-          <template #tooltip> Sets the amount of memory to use for the computation. </template>
+          <template #tooltip>
+            Leave blank to estimate memory from the input sizes and number of matching pairs. Enter
+            a value to skip the estimate and set the initial memory request for each step.
+          </template>
         </PlNumberField>
         <PlNumberField
           v-model="app.model.data.cpu"

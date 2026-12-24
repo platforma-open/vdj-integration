@@ -1,0 +1,37 @@
+exec := import("@platforma-sdk/workflow-tengo:exec")
+queues := import("@platforma-sdk/workflow-tengo:exec.constants")
+f := import("@platforma-sdk/workflow-tengo:exec.formula")
+
+// Without OOM reporting the SDK would start at the largest retry grant.
+command := func(canRetry) {
+	cmd := exec.builder()
+	if canRetry(queues.HEAVY_QUEUE) {
+		cmd.oomRetry()
+	}
+	return cmd
+}
+
+// The long-region export peaked at 16.7 GiB for 220 MiB of compressed
+// input. Keep the 8 GiB base and scale only these wider tables.
+sequenceSlope := func(feature, override) {
+	if !is_undefined(override) { return 0 }
+	return (feature == "VDJRegion" || feature == "VDJRegionInFrame") ? 128 : 0
+}
+
+// Only the two sequence tables are attached to the count command.
+countRam := func() {
+	return f.size().times(20).atLeast(f.gib(2)).staticFallback(f.gib(8))
+}
+
+// The matcher retains all four inputs and materializes the join before
+// deduplicating chain matches. Budget separately for each raw pair.
+matchRam := func(rawPairs) {
+	return f.size().times(12).plus(rawPairs.times(896)).atLeast(f.gib(8)).staticFallback(f.gib(8))
+}
+
+export {
+	command: command,
+	sequenceSlope: sequenceSlope,
+	countRam: countRam,
+	matchRam: matchRam
+}
